@@ -7,10 +7,22 @@ equivalent=False.
 """
 
 import json
+import urllib.request
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, Protocol, TypeGuard
 
 from tokendiff.models import FieldRule, FieldSpec, RecordScore
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+_JUDGE_INSTRUCTION = (
+    "You are given two outputs of the same task. Decide one thing only: whether they are "
+    "equivalent, meaning they carry the same information and would lead a reader to the same "
+    "decision. Never judge which output you prefer, which is written well, or which is right; "
+    'you are not told which output came first. Answer with one word, "yes" or "no", alone.'
+)
+_JUDGE_TIMEOUT_SECONDS = 60.0
 
 
 class Judge(Protocol):
@@ -199,3 +211,80 @@ def compare(
         )
     ]
     return RecordScore(record_id, not failed, failed)
+
+
+def _urllib_post(url: str, headers: dict[str, str], body: bytes) -> str:
+    """Post a JSON body over urllib, so the judge needs no HTTP dependency.
+
+    Args:
+        url: Full endpoint URL.
+        headers: Request headers, including authorization.
+        body: Encoded JSON request body.
+
+    Returns:
+        The decoded response body.
+    """
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(request, timeout=_JUDGE_TIMEOUT_SECONDS) as response:
+        decoded: str = response.read().decode("utf-8")
+    return decoded
+
+
+class LlmJudge:
+    """A judge backed by one chat-completion call, asked only whether two outputs are equivalent.
+
+    The model is never asked which output is better, and is not told which one is the baseline,
+    so it cannot grade one against the other. Any reply that is not a bare affirmative, and any
+    failure to get a reply at all, reads as not equivalent: an unanswered question is not
+    evidence of equivalence, and there is no retry that could turn one into the other.
+    """
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        base_url: str = OPENROUTER_BASE_URL,
+        post: Callable[[str, dict[str, str], bytes], str] = _urllib_post,
+    ) -> None:
+        """Store the judge's configuration.
+
+        Args:
+            model: Model id to judge with.
+            api_key: Key for the chat-completions endpoint.
+            base_url: API root, defaulting to OpenRouter.
+            post: Transport, injected so tests never reach the network.
+        """
+        self._model = model
+        self._api_key = api_key
+        self._base_url = base_url
+        self._post = post
+
+    def equivalent(self, a: str, b: str) -> bool:
+        """Ask the model whether two outputs are equivalent.
+
+        Args:
+            a: One output.
+            b: The other output.
+
+        Returns:
+            True only if the model replies with a bare affirmative; False on any other reply,
+            on a malformed response, and on any transport failure.
+        """
+        body = json.dumps(
+            {
+                "model": self._model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": _JUDGE_INSTRUCTION},
+                    {"role": "user", "content": f"Output one:\n{a}\n\nOutput two:\n{b}"},
+                ],
+            }
+        ).encode("utf-8")
+        headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
+        try:
+            reply = json.loads(self._post(f"{self._base_url}/chat/completions", headers, body))
+            answer = reply["choices"][0]["message"]["content"]
+            return isinstance(answer, str) and answer.strip().lower() == "yes"
+        except Exception:
+            # Catch everything: a judge that fails in any way must not read as equivalent.
+            return False

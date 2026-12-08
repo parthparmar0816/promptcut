@@ -1,9 +1,10 @@
 """Tests for differential scoring, where every ambiguous comparison must read as a regression."""
 
 import json
+from urllib.error import URLError
 
 from tokendiff.models import FieldRule, FieldSpec, RecordScore
-from tokendiff.scoring import compare
+from tokendiff.scoring import OPENROUTER_BASE_URL, Judge, LlmJudge, compare
 
 
 class FakeJudge:
@@ -218,3 +219,96 @@ def test_unknown_field_is_treated_as_text_and_needs_the_judge() -> None:
 def test_record_id_is_carried_into_the_score() -> None:
     score = compare("x", "x", FieldSpec({}, {}, set()), record_id="r1")
     assert score == RecordScore("r1", True, [])
+
+
+class FakePost:
+    def __init__(
+        self, reply: str = "yes", raw: str | None = None, raises: Exception | None = None
+    ) -> None:
+        self.reply = reply
+        self.raw = raw
+        self.raises = raises
+        self.calls = 0
+        self.last_url = ""
+        self.last_headers: dict[str, str] = {}
+        self.last_body = ""
+
+    def __call__(self, url: str, headers: dict[str, str], body: bytes) -> str:
+        self.calls += 1
+        self.last_url = url
+        self.last_headers = headers
+        self.last_body = body.decode("utf-8")
+        if self.raises is not None:
+            raise self.raises
+        if self.raw is not None:
+            return self.raw
+        return json.dumps({"choices": [{"message": {"content": self.reply}}]})
+
+
+def _judge(post: FakePost) -> LlmJudge:
+    return LlmJudge(model="m", api_key="k", post=post)
+
+
+def test_judge_asks_only_for_equivalence_not_quality() -> None:
+    post = FakePost()
+    _judge(post).equivalent("a", "b")
+    body = post.last_body.lower()
+    assert "equivalent" in body and "better" not in body and "quality" not in body
+
+
+def test_judge_yes_means_equivalent() -> None:
+    assert _judge(FakePost("yes")).equivalent("a", "b") is True
+    assert _judge(FakePost(" YES\n")).equivalent("a", "b") is True
+
+
+def test_judge_anything_other_than_yes_is_not_equivalent() -> None:
+    for reply in ["maybe?", "no", "", "y", "yes.", "yes, they are equivalent", "true"]:
+        assert _judge(FakePost(reply)).equivalent("a", "b") is False
+
+
+def test_judge_transport_error_is_not_equivalent() -> None:
+    assert _judge(FakePost(raises=URLError("connection refused"))).equivalent("a", "b") is False
+
+
+def test_judge_timeout_is_not_equivalent() -> None:
+    assert _judge(FakePost(raises=TimeoutError("timed out"))).equivalent("a", "b") is False
+
+
+def test_judge_malformed_response_is_not_equivalent() -> None:
+    for raw in ["{not json", "{}", '{"choices": []}', '{"error": "rate limited"}']:
+        assert _judge(FakePost(raw=raw)).equivalent("a", "b") is False
+
+
+def test_judge_does_not_retry_a_failed_call() -> None:
+    post = FakePost(raises=URLError("connection refused"))
+    _judge(post).equivalent("a", "b")
+    assert post.calls == 1
+
+
+def test_judge_sends_both_outputs_to_the_configured_model() -> None:
+    post = FakePost()
+    LlmJudge(model="cheap-model", api_key="secret", base_url="https://x/v1", post=post).equivalent(
+        "baseline text", "candidate text"
+    )
+    sent = json.loads(post.last_body)
+    assert post.last_url == "https://x/v1/chat/completions"
+    assert sent["model"] == "cheap-model"
+    prompt = " ".join(m["content"] for m in sent["messages"])
+    assert "baseline text" in prompt and "candidate text" in prompt
+
+
+def test_judge_keeps_the_api_key_out_of_the_body() -> None:
+    post = FakePost()
+    LlmJudge(model="m", api_key="secret", post=post).equivalent("a", "b")
+    assert "secret" not in post.last_body and post.last_headers["Authorization"] == "Bearer secret"
+
+
+def test_judge_defaults_to_openrouter() -> None:
+    post = FakePost()
+    _judge(post).equivalent("a", "b")
+    assert post.last_url == f"{OPENROUTER_BASE_URL}/chat/completions"
+
+
+def test_llm_judge_satisfies_the_judge_protocol() -> None:
+    judge: Judge = _judge(FakePost("yes"))
+    assert compare("hello there", "hi there", FieldSpec({}, {}, set()), judge).equivalent is True
