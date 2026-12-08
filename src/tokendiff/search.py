@@ -22,6 +22,7 @@ never touched, and that holdout score is the one reported. A candidate that wins
 fails the holdout is reported as a failure, not as a recommendation.
 """
 
+import math
 import statistics
 import tempfile
 from collections.abc import Callable
@@ -173,7 +174,8 @@ def search(
         min_control_accuracy: Accuracy the control must reach for its floor to mean
             anything. Below one half a pipeline fails to reproduce itself more often than
             it succeeds. Lower it only as a deliberate, recorded choice for a client whose
-            pipeline is genuinely that noisy.
+            pipeline is genuinely that noisy. Must be a finite number in [0, 1]; only an
+            explicit 0 may switch the guard off, never a NaN arriving from a config file.
         runner: Executes the promptfoo command, defaulting to the runner module's own so
             the two cannot drift apart; injected so tests never shell out.
 
@@ -183,8 +185,9 @@ def search(
         compare the two per call rather than as totals.
 
     Raises:
-        ValueError: If candidates is empty, or floor is outside (0, 1]. "No candidate qualified"
-            for a search that tried nothing is indistinguishable from one that tried and failed.
+        ValueError: If candidates is empty, if floor is outside (0, 1], or if
+            min_control_accuracy is not a finite number in [0, 1]. "No candidate qualified" for a
+            search that tried nothing is indistinguishable from one that tried and failed.
         CorpusTooSmall: If either partition would hold too few records to be evidence.
         ControlTooNoisy: If the control's accuracy is below min_control_accuracy. No outcome is
             returned: a floor derived from such a control would pass anything.
@@ -196,6 +199,13 @@ def search(
         raise ValueError(
             f"floor must be a share of the control's accuracy in (0, 1], got {floor}; "
             "0 would pass every candidate and more than 1 would pass none"
+        )
+    # NaN compares False against everything, so an unchecked one reads as a configured
+    # minimum while switching the control guard off, and JSON and YAML both parse NaN.
+    if not math.isfinite(min_control_accuracy) or not 0 <= min_control_accuracy <= 1:
+        raise ValueError(
+            f"min_control_accuracy must be a finite accuracy in [0, 1], got "
+            f"{min_control_accuracy}; only an explicit 0 may disable the control guard"
         )
     search_records, holdout_records = corpus.split(HOLDOUT_FRACTION, seed)
     control_candidate = Candidate(

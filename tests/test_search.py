@@ -327,7 +327,7 @@ def test_minimum_control_accuracy_is_configurable_downward(tmp_path: Path) -> No
     assert outcome.recommended is not None
 
 
-@pytest.mark.parametrize("floor", [0.0, -0.5, 1.01, 98.0])
+@pytest.mark.parametrize("floor", [0.0, -0.5, 1.01, 98.0, float("nan"), float("inf")])
 def test_floor_outside_zero_to_one_is_refused(tmp_path: Path, floor: float) -> None:
     corpus = _corpus(tmp_path)
     fake = Fake({CONTROL_MODEL: Plan(1.0), "openai:a": Plan(1.0)}, _holdout_ids(corpus))
@@ -344,3 +344,24 @@ def test_floor_of_one_demands_the_control_accuracy_exactly(tmp_path: Path) -> No
     outcome = _search(corpus, fake, [_candidate("a"), _candidate("b")], floor=1.0)
     assert outcome.recommended is not None
     assert outcome.recommended.candidate.candidate_id == "b"
+
+
+@pytest.mark.parametrize(
+    "minimum", [float("nan"), float("inf"), float("-inf"), -0.1, 1.01]
+)
+def test_unusable_minimum_control_accuracy_is_refused(tmp_path: Path, minimum: float) -> None:
+    corpus = _corpus(tmp_path)
+    fake = Fake({CONTROL_MODEL: Plan(1.0), "openai:a": Plan(1.0)}, _holdout_ids(corpus))
+    # NaN is the dangerous one: every comparison against it is False, so an unvalidated NaN
+    # would switch the control guard off while looking like a configured value.
+    with pytest.raises(ValueError):
+        _search(corpus, fake, [_candidate("a")], min_control_accuracy=minimum)
+    assert fake.runs == []
+
+
+def test_minimum_of_zero_still_disables_the_guard_deliberately(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    fake = Fake({CONTROL_MODEL: Plan(0.0), "openai:a": Plan(0.0)}, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], min_control_accuracy=0.0)
+    assert outcome.control.accuracy == pytest.approx(0.0)
+    assert outcome.recommended is not None
