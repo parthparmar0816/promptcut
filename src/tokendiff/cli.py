@@ -48,20 +48,26 @@ class _Config(BaseModel):
     of a silently defaulted run.
 
     The numbers that decide whether a candidate passes are bounded rather than trusted, since
-    a config file can hold anything YAML or JSON will parse, ``NaN`` included, and ``NaN``
-    fails every comparison it is put to. The bounds on ``floor`` duplicate a check ``search``
-    already makes before any spend: they only fail earlier and name the offending config field
-    rather than the search parameter. The bounds on ``budget_usd``, ``monthly_calls`` and
-    ``latency_ceiling_ms`` are the only guard those three values have anywhere.
+    a config file can hold anything YAML or JSON will parse. ``NaN`` and the infinities are
+    both reachable as ``.nan`` and ``.inf``, and each fails open in its own direction: ``NaN``
+    fails every comparison it is put to, while ``inf`` passes every upper bound. Every numeric
+    here is therefore bounded **and** required to be finite.
+
+    The bounds on ``floor`` duplicate a check ``search`` already makes before any spend: they
+    only fail earlier and name the offending config field rather than the search parameter.
+    The bounds on ``budget_usd``, ``monthly_calls`` and ``latency_ceiling_ms`` are the only
+    guard those three values have anywhere, and an infinite ``budget_usd`` is refused rather
+    than read as "no ceiling": a tool spending a client's money under their own keys should
+    not take an unbounded mandate from a typo.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     models: list[str] = Field(default_factory=list)
     floor: float = Field(default=0.98, gt=0, le=1)
-    budget_usd: float = Field(default=10.0, ge=0)
+    budget_usd: float = Field(default=10.0, ge=0, allow_inf_nan=False)
     seed: int = 0
-    latency_ceiling_ms: float | None = Field(default=None, gt=0)
+    latency_ceiling_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     param_grid: dict[str, list[Any]] = Field(default_factory=dict)
     prompt_variants: dict[str, str] = Field(default_factory=dict)
     mapping: Mapping | None = None

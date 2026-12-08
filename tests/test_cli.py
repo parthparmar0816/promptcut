@@ -274,12 +274,20 @@ def test_cli_rejects_a_negative_budget(tmp_path: Path) -> None:
     assert code == 1 and not out.exists()
 
 
-@pytest.mark.parametrize("ceiling", [0, -1.0, float("nan")])
-def test_cli_rejects_a_latency_ceiling_that_could_only_exclude_everything(
+@pytest.mark.parametrize("ceiling", [0, -1.0, float("nan"), float("inf")])
+def test_cli_rejects_a_latency_ceiling_that_is_not_a_real_ceiling(
     tmp_path: Path, ceiling: float
 ) -> None:
-    # A NaN ceiling fails every comparison and reported "the latency ceiling of nan ms".
+    # NaN excluded every candidate and printed "nan ms"; inf excludes none and prints "inf ms".
     fake = Fake(COSTS)
     code, out = _run_cli(tmp_path, fake, latency_ceiling_ms=ceiling)
+    assert code == 1 and not out.exists()
+    assert fake.models == []
+
+
+def test_cli_rejects_an_unbounded_budget(tmp_path: Path) -> None:
+    # "No ceiling at all" on a tool spending the client's money must not come from a typo.
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake, budget_usd=float("inf"))
     assert code == 1 and not out.exists()
     assert fake.models == []
