@@ -80,8 +80,14 @@ def test_split_refuses_a_corpus_too_small(tmp_path: Path) -> None:
 
 def test_split_refuses_when_only_the_holdout_is_too_small(tmp_path: Path) -> None:
     corpus = _corpus(tmp_path, _records(100))  # 10% holdout is 10 records
-    with pytest.raises(CorpusTooSmall, match=r"10.*30"):
+    with pytest.raises(CorpusTooSmall, match=r"holdout=10\b.*at least 30"):
         corpus.split(holdout_fraction=0.1, seed=1)
+
+
+def test_split_refuses_when_only_the_search_side_is_too_small(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path, _records(100))  # 90% holdout leaves 10 to search
+    with pytest.raises(CorpusTooSmall, match=r"search=10\b.*at least 30"):
+        corpus.split(holdout_fraction=0.9, seed=1)
 
 
 def test_split_counts_only_scorable_records(tmp_path: Path) -> None:
