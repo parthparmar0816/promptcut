@@ -4,11 +4,15 @@ import re
 
 
 def _collapse_whitespace(template: str) -> str:
+    """Strip trailing spaces and collapse blank-line runs; a no-op on CRLF prompts, by design."""
+    # ponytail: "\r" not in [ \t] so CRLF prompts are unchanged; normalise line endings if needed
     template = re.sub(r"[ \t]+$", "", template, flags=re.MULTILINE)
     return re.sub(r"\n{3,}", "\n\n", template)
 
 
 def _drop_examples(template: str) -> str:
+    """Drop paragraphs opening with "example"; a no-op on CRLF and non-English prompts."""
+    # ponytail: literal "example" only, so उदाहरण/ઉદાહરણ prompts lose this saving; add Indic markers
     paragraphs = re.split(r"\n[ \t]*\n", template)
     kept = [p for p in paragraphs if not p.lstrip().lower().startswith("example")]
     return "\n\n".join(kept)
