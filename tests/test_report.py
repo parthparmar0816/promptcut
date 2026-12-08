@@ -220,3 +220,23 @@ def test_report_is_well_formed_html(tmp_path: Path) -> None:
     parser = _TagBalance()
     parser.feed(_render(tmp_path, PASSING, undeclared_fields=["x"], dropped_variants=["y"]))
     assert parser.errors == [] and parser.stack == []
+
+
+def test_a_fully_shown_sample_does_not_claim_records_were_withheld(tmp_path: Path) -> None:
+    few = _result("cheap", 70, cost_usd=0.14, differing=3, failed_fields=["answer"])
+    many = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=["answer"])
+    assert "Showing the first" not in _render(
+        tmp_path, SearchOutcome(CONTROL, [few], None, None, 0.84, "exhausted")
+    )
+    assert "Showing the first 5" in _render(
+        tmp_path, SearchOutcome(CONTROL, [many], None, None, 0.84, "exhausted")
+    )
+
+
+def test_a_tolerance_is_shown_only_for_a_rule_that_has_one(tmp_path: Path) -> None:
+    spec = FieldSpec(
+        {"total": FieldRule.NUMERIC, "status": FieldRule.EXACT}, {"total": 0.01}, set()
+    )
+    html = _render(tmp_path, PASSING, spec=spec)
+    assert "0.01" in html  # the numeric field's real tolerance
+    assert '<td class="num"></td>' in html  # the exact field's, left blank rather than "0"

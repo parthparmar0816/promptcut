@@ -181,7 +181,8 @@ def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
             "<strong>no saving</strong> to project. It qualified on accuracy and latency "
             f"alone.</p>\n{rates}"
         )
-    share = _pct(saving / now) if now else "an unmeasurable share (the control cost nothing)"
+    # Reachable only when saving > 0, which forces now > after >= 0, so now is never zero.
+    share = _pct(saving / now)
     if monthly_calls is None:
         # The holdout is scored on every record the search did not take, so the two partitions
         # together are the whole scorable sample.
@@ -336,11 +337,18 @@ def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str]) -> str:
         f"<tr><td><code>{_esc(field)}</code></td>"
         f"<td>{_esc(spec.rules[field].value)}"
         f"{' (order significant)' if field in spec.order_significant else ''}</td>"
-        f'<td class="num">{spec.tolerances.get(field, 0.0):g}</td></tr>'
+        f'<td class="num">{_tolerance(spec, field)}</td></tr>'
         for field in sorted(spec.rules)
     )
     parts.append(f"<h3>Every declared field</h3>\n<table>{header}{rows}</table>")
     return "\n".join(parts)
+
+
+def _tolerance(spec: FieldSpec, field: str) -> str:
+    """Render a field's tolerance, blank unless the rule is one a tolerance applies to."""
+    if spec.rules[field] is not FieldRule.NUMERIC:
+        return ""
+    return f"{spec.tolerances.get(field, 0.0):g}"
 
 
 def _diff_row(score: RecordScore) -> str:
@@ -365,12 +373,12 @@ def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None)
             continue
         shown = regressions[:MAX_SAMPLE_DIFFS]
         rows = "".join(_diff_row(s) for s in shown)
+        sample = f" Showing the first {len(shown)}." if len(shown) < len(regressions) else ""
         blocks.append(
             f"<h3><code>{_esc(label)}</code></h3>\n"
             f"<p>{len(regressions)} of {len(result.scores)} records differed from the "
             f"baseline (accuracy {_pct(result.accuracy)}, "
-            f"{_verdict(result, floor_accuracy, ceiling)}). Showing the first "
-            f"{len(shown)}.</p>\n"
+            f"{_verdict(result, floor_accuracy, ceiling)}).{sample}</p>\n"
             "<table><tr><th>Record</th><th>What differed</th></tr>"
             f"{rows}</table>"
         )
