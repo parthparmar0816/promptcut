@@ -137,6 +137,8 @@ def run_candidate(
     ]
     try:
         text = runner(cmd, workdir)
-    except (subprocess.CalledProcessError, OSError) as exc:
+    except subprocess.CalledProcessError as exc:
+        raise PromptfooError(f"promptfoo exited {exc.returncode}: {exc.stderr}") from exc
+    except OSError as exc:
         raise PromptfooError(f"promptfoo run failed: {exc!r}") from exc
     return _parse(text, records)

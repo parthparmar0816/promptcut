@@ -146,3 +146,11 @@ def test_stale_results_file_is_removed_before_the_run(tmp_path: Path) -> None:
         return _ok()
 
     run_candidate(CAND, RECS, workdir=tmp_path, runner=runner)
+
+
+def test_failure_message_includes_stderr(tmp_path: Path) -> None:
+    def boom(*_: Any) -> str:
+        raise subprocess.CalledProcessError(1, "npx", stderr="OPENAI_API_KEY is not set")
+
+    with pytest.raises(PromptfooError, match="OPENAI_API_KEY is not set"):
+        run_candidate(CAND, RECS, workdir=tmp_path, runner=boom)
