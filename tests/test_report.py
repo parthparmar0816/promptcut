@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
+import pytest
+
 from tokendiff.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
-from tokendiff.report import render
-from tokendiff.search import SearchOutcome
+from tokendiff.report import _failed_gate, render
+from tokendiff.search import SearchOutcome, _passes
 
 SPEC = FieldSpec({"answer": FieldRule.EXACT, "appointment_ts": FieldRule.IGNORE}, {}, set())
 
@@ -366,3 +368,17 @@ def test_the_report_dates_itself_in_utc(tmp_path: Path) -> None:
     assert found is not None  # the file travels; its age has to travel with it
     stamped = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
     assert abs((datetime.now(UTC) - stamped).total_seconds()) < 120
+
+
+@pytest.mark.parametrize("ceiling", [None, 1500.0])
+@pytest.mark.parametrize("latency_ms", [120.0, 1900.0])
+@pytest.mark.parametrize("differing", [0, 4, 21, 70])
+def test_failing_the_search_and_having_a_gate_to_name_are_the_same_thing(
+    differing: int, latency_ms: float, ceiling: float | None
+) -> None:
+    # _failed_gate restates the two halves of _passes rather than calling it, because the
+    # headline has to say which half bit. Add a third gate to _passes without updating
+    # _failed_gate and a candidate fails with nothing to blame: this is where that goes red.
+    result = _result("c", 70, cost_usd=0.1, differing=differing, latency_ms=latency_ms)
+    failed = not _passes(result, 0.882, ceiling)
+    assert failed == (_failed_gate(result, 0.882, ceiling) != "neither")
