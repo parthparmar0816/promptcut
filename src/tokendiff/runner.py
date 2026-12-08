@@ -129,6 +129,8 @@ def run_candidate(
     (workdir / CONFIG_NAME).write_text(
         yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
+    # A reused workdir must not let a stale results file stand in for this run's.
+    (workdir / RESULTS_NAME).unlink(missing_ok=True)
     cmd = ["npx", "promptfoo@latest", "eval", "-c", CONFIG_NAME, "--output", RESULTS_NAME]
     try:
         text = runner(cmd, workdir)

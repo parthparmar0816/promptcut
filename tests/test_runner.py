@@ -133,3 +133,13 @@ def test_real_promptfoo_output_parses(tmp_path: Path) -> None:
         ("a", "first output", 0.0, 2.0),
         ("b", "दूसरा आउटपुट", 0.0, 1.0),
     ]
+
+
+def test_stale_results_file_is_removed_before_the_run(tmp_path: Path) -> None:
+    (tmp_path / "results.json").write_text(_ok(), encoding="utf-8")
+
+    def runner(cmd: list[str], cwd: Path) -> str:
+        assert not (cwd / "results.json").exists()
+        return _ok()
+
+    run_candidate(CAND, RECS, workdir=tmp_path, runner=runner)
