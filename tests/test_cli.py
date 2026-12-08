@@ -199,3 +199,12 @@ def test_builtin_variant_ids_are_still_the_three_the_cli_names(tmp_path: Path) -
 def test_console_entry_point_is_declared() -> None:
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     assert config["project"]["scripts"]["tokendiff"] == "tokendiff.cli:main"
+
+
+def test_cli_names_the_mapped_column_a_row_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mapping = {"inputs": ["rid"], "baseline_output": "respones"}  # a typo for "response"
+    code, out = _run_cli(tmp_path, Fake(COSTS), mapping=mapping)
+    assert code == 1 and not out.exists()
+    assert "respones" in capsys.readouterr().err

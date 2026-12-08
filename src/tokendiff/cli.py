@@ -183,13 +183,20 @@ def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> 
 
     Raises:
         AmbiguousSchema: If the configuration supplies no column mapping.
+        ValueError: If the mapping names a column the traffic does not hold.
         Exception: Every other failure propagates to `main`, which exits non-zero without
             writing a report.
     """
     config = _load_config(Path(args.config))
     call_def = load_call_definition(Path(args.call_def))
     traffic = Path(args.traffic)
-    records = normalize(load(traffic), config.mapping)
+    try:
+        records = normalize(load(traffic), config.mapping)
+    except KeyError as error:
+        raise ValueError(
+            f"a row in {traffic} has no column {error}, which the mapping names; check the "
+            "mapping against the file's real columns"
+        ) from error
     judge = _judge(config.judge)
     with TemporaryDirectory(prefix="tokendiff-corpus-") as tmp:
         corpus = Corpus(Path(tmp) / "corpus.db")
@@ -267,13 +274,6 @@ def main(
     except AmbiguousSchema as error:
         _report_ambiguous_schema(error, Path(args.traffic), Path(args.config))
         return 2
-    except KeyError as error:
-        print(
-            f"tokendiff: a row in {args.traffic} has no column {error}, which the mapping "
-            "names. Check the mapping against the file's real columns.",
-            file=sys.stderr,
-        )
-        return 1
     except (
         ControlTooNoisy,
         CorpusTooSmall,
