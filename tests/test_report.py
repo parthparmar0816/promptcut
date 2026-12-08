@@ -1,6 +1,8 @@
 """Tests for the HTML report: per-call arithmetic, honest labels and escaped client text."""
 
+import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -356,3 +358,11 @@ def test_the_holdout_failure_sentence_escapes_its_candidate_id(tmp_path: Path) -
     result = _hostile_result(10)
     lost = SearchOutcome(CONTROL, [result], None, result, 0.9, "exhausted")
     assert EVIL not in _render(tmp_path, lost)
+
+
+def test_the_report_dates_itself_in_utc(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING)
+    found = re.search(r"Generated <strong>(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC</strong>", html)
+    assert found is not None  # the file travels; its age has to travel with it
+    stamped = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+    assert abs((datetime.now(UTC) - stamped).total_seconds()) < 120

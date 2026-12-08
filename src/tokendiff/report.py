@@ -15,6 +15,7 @@ a ``<script>`` can arrive from.
 
 import html
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from tokendiff.models import CandidateResult, FieldRule, FieldSpec, RecordScore
@@ -40,6 +41,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .headline p { margin: .4rem 0; }
 .big { font-size: 1.3rem; font-weight: 700; }
 .note { color: #4a4f59; font-size: .88rem; }
+.dateline { color: #4a4f59; font-size: .95rem; margin: -.5rem 0 1.3rem; }
 .warn { background: #fff6e5; border-left: 4px solid #c47d00; padding: .6rem .9rem;
   margin: .6rem 0; }
 ul { margin: .4rem 0 .4rem 1.3rem; padding: 0; }
@@ -612,6 +614,10 @@ def render(
     written as UTF-8 and declares it, so non-Latin field names render as themselves, and it is
     published by rename, so nothing partial ever appears at ``out``.
 
+    It carries its generation time in UTC, directly under the title. The file is what travels:
+    a copy forwarded weeks later must show on its own face how old it is, without depending on
+    anyone having read the terminal that produced it.
+
     Args:
         outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
             result while ``outcome.control`` was measured on the **search** partition, so the
@@ -638,9 +644,13 @@ def render(
         The path written.
     """
     floor_accuracy = outcome.control.accuracy * floor
+    # %Z derives the label from the aware datetime, so it cannot drift from the actual zone.
+    generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M %Z")
     body = "\n".join(
         [
             "<h1>tokendiff: did this change cost you accuracy?</h1>",
+            f'<p class="dateline">Generated <strong>{generated}</strong>. Every figure below '
+            "comes from that single run; nothing here is updated afterwards.</p>",
             _headline(outcome, floor, floor_accuracy, latency_ceiling_ms),
             _projection(outcome, monthly_calls),
             _candidate_table(outcome, floor_accuracy, latency_ceiling_ms),
