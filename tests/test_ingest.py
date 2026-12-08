@@ -137,3 +137,18 @@ def test_json_boolean_error_values_follow_python_truthiness() -> None:
     rows = [{"doc": "x", "out": "y", "err": False}, {"doc": "x", "out": "y", "err": True}]
     m = Mapping(inputs=["doc"], baseline_output="out", error_field="err")
     assert [r.errored for r in normalize(rows, m)] == [False, True]
+
+
+def test_json_call_definition_keeps_exponent_floats_as_floats(tmp_path: Path) -> None:
+    path = tmp_path / "call.json"
+    path.write_text('{"prompt": "p", "model": "m", "params": {"t": 1e-3, "u": 2E5}}')
+    cd = load_call_definition(path)
+    assert cd.params == {"t": 0.001, "u": 200000.0}
+    assert all(isinstance(v, float) for v in cd.params.values())
+
+
+def test_call_definition_rejects_unknown_suffix_naming_it(tmp_path: Path) -> None:
+    path = tmp_path / "call.toml"
+    path.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\.toml"):
+        load_call_definition(path)

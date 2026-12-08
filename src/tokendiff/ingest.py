@@ -127,15 +127,24 @@ def load_call_definition(path: Path) -> CallDefinition:
     """Read and validate a call definition file.
 
     Args:
-        path: A YAML or JSON file (JSON is valid YAML) with `prompt`, `model` and optional
-            `params`, read as UTF-8.
+        path: A `.json`, `.yaml` or `.yml` file with `prompt`, `model` and optional `params`,
+            read as UTF-8. JSON is parsed as JSON, not YAML, because PyYAML reads exponent
+            floats such as `1e-3` as strings.
 
     Returns:
         The validated call definition.
 
     Raises:
+        ValueError: If the suffix is not supported.
         pydantic.ValidationError: If `prompt` or `model` is missing or malformed.
     """
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    suffix = path.suffix.lower()
+    text = path.read_text(encoding="utf-8")
+    if suffix == ".json":
+        raw = json.loads(text)
+    elif suffix in {".yaml", ".yml"}:
+        raw = yaml.safe_load(text)
+    else:
+        raise ValueError(f"unsupported call definition format {suffix!r}; expected .json, .yaml")
     parsed = _CallDefinitionFile.model_validate(raw)
     return CallDefinition(parsed.prompt, parsed.model, parsed.params)
