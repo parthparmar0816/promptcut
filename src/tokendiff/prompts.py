@@ -26,11 +26,19 @@ def variants(template: str, extra: dict[str, str] | None = None) -> list[tuple[s
 
     Returns:
         ``(variant_id, prompt)`` pairs: ``identity`` (the unmodified template) always first,
-        then ``collapse_whitespace`` and ``drop_examples``, then the ``extra`` variants.
+        then ``collapse_whitespace`` and ``drop_examples``, then the ``extra`` variants. A
+        variant whose text equals an earlier one is dropped, so a no-op transform vanishes
+        instead of costing a duplicate replay.
     """
     built = [
         ("identity", template),
         ("collapse_whitespace", _collapse_whitespace(template)),
         ("drop_examples", _drop_examples(template)),
     ]
-    return built + list((extra or {}).items())
+    seen: set[str] = set()
+    unique = []
+    for variant_id, text in built + list((extra or {}).items()):
+        if text not in seen:
+            seen.add(text)
+            unique.append((variant_id, text))
+    return unique

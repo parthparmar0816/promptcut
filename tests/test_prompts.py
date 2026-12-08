@@ -12,8 +12,24 @@ def test_variants_always_include_identity_first() -> None:
 
 
 def test_variant_ids_are_in_documented_order() -> None:
-    ids = [vid for vid, _ in variants("hello", {"mine": "x"})]
+    template = "a  \n\n\n\nExample: x\n\nb"
+    ids = [vid for vid, _ in variants(template, {"mine": "x"})]
     assert ids == ["identity", "collapse_whitespace", "drop_examples", "mine"]
+
+
+def test_tight_prompt_yields_only_identity() -> None:
+    template = "Extract the invoice total and vendor name. Return JSON."
+    assert variants(template) == [("identity", template)]
+
+
+def test_no_op_transforms_are_dropped_but_distinct_ones_survive() -> None:
+    template = "Do it.\n\nExample: x"
+    assert [vid for vid, _ in variants(template)] == ["identity", "drop_examples"]
+
+
+def test_variant_text_is_never_repeated_and_first_occurrence_wins() -> None:
+    result = variants("hello", {"dup_of_identity": "hello", "a": "x", "b": "x"})
+    assert result == [("identity", "hello"), ("a", "x")]
 
 
 def test_collapse_whitespace_variant_removes_blank_run() -> None:
@@ -50,5 +66,4 @@ def test_drop_examples_keeps_non_ascii_paragraphs() -> None:
 
 def test_client_supplied_variants_are_included_after_builtins() -> None:
     result = variants("hello", {"terse": "hi"})
-    assert result[-1] == ("terse", "hi")
-    assert len(result) == 4
+    assert result == [("identity", "hello"), ("terse", "hi")]
