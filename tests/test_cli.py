@@ -192,7 +192,7 @@ def test_cli_refuses_a_judge_whose_api_key_is_not_set(
     assert "TOKENDIFF_TEST_KEY" in capsys.readouterr().err
 
 
-def test_builtin_variant_ids_are_still_the_three_the_cli_names(tmp_path: Path) -> None:
+def test_builtin_variant_ids_are_still_the_three_the_cli_names() -> None:
     # Every transform changes this template, so none of the three is dropped as a duplicate.
     template = "Instructions.  \n\n\n\nExample: foo"
     assert [vid for vid, _ in variants(template)] == list(_BUILTIN_VARIANT_IDS)

@@ -352,7 +352,18 @@ def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
 def _candidate_table(
     outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None
 ) -> str:
-    """Render every run of this search as one row, costed per call."""
+    """Render every run of this search as one row, costed per call.
+
+    Args:
+        outcome: What the search measured.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        The control's row, then every candidate and the holdout re-score, with a note saying
+        why only the per-call column compares across rows and that a verdict covers the
+        records in its own row alone.
+    """
     header = (
         "<tr><th>Configuration</th><th>Model</th><th class=\"num\">Accuracy</th>"
         "<th class=\"num\">Records</th><th class=\"num\">Cost per call</th>"
@@ -395,7 +406,17 @@ def _candidate_table(
 
 
 def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[str]) -> str:
-    """Render what the run covered, what it skipped, and what it spent."""
+    """Render what the run covered, what it skipped, and what it spent.
+
+    Args:
+        outcome: What the search measured.
+        errored_records: Records whose production call failed and which were never scored.
+        dropped: Ids of prompt variants dropped as duplicates of an earlier variant.
+
+    Returns:
+        The run-facts table, the note on errored records, and either the dropped variants or
+        a statement that none were dropped as duplicates.
+    """
     holdout = outcome.holdout
     held = (
         f"{len(holdout.scores)}"
@@ -413,6 +434,8 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
         ("Records excluded from scoring (errored)", str(errored_records)),
         ("Candidates replayed", str(len(outcome.searched))),
         ("Search ended because", stopped),
+        # A deliberate run total: money actually spent. It must never be related to a
+        # per-call figure, which is what would reintroduce the partition-ratio error.
         ("Total spend for this run", _money(outcome.spend_usd)),
     ]
     body = "\n".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in rows)
@@ -504,7 +527,16 @@ def _tolerance(spec: FieldSpec, field: str) -> str:
 
 
 def _diff_row(score: RecordScore) -> str:
-    """Render one record that did not reproduce, naming a field only when one was at fault."""
+    """Render one record that did not reproduce, naming a field only when one was at fault.
+
+    Args:
+        score: A record score whose ``equivalent`` is False.
+
+    Returns:
+        A table row naming the fields that differed, or saying the whole output differed when
+        none was at fault — a structural mismatch or a judged-not-equivalent record carries no
+        failed field, and rendering that as "0 fields failed" would read as a pass.
+    """
     if score.failed_fields:
         fields = ", ".join(f"<code>{_esc(f)}</code>" for f in score.failed_fields)
         what = f"fields that differed: {fields}"
@@ -517,7 +549,18 @@ def _diff_row(score: RecordScore) -> str:
 
 
 def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None) -> str:
-    """Render a sample of the records each candidate failed to reproduce."""
+    """Render a sample of the records each candidate failed to reproduce.
+
+    Args:
+        outcome: What the search measured.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        One block per candidate that did not reproduce every record, each naming how many of
+        how many differed and sampling up to MAX_SAMPLE_DIFFS of them. The client adjudicates
+        these; we never overrule a flagged difference on their behalf.
+    """
     blocks = []
     for label, result in _labelled(outcome):
         regressions = _regressions(result)

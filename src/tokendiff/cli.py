@@ -179,7 +179,13 @@ def _judge(config: _JudgeConfig | None) -> Judge | None:
 
 
 def _report_ambiguous_schema(error: AmbiguousSchema, traffic: Path, config: Path) -> None:
-    """Turn ingest's refusal to guess a column mapping into something actionable."""
+    """Turn ingest's refusal to guess a column mapping into something actionable.
+
+    Args:
+        error: The refusal, carrying every column seen across the rows.
+        traffic: The traffic file the columns came from.
+        config: The config file a mapping block belongs in.
+    """
     columns = "\n".join(f"  - {column}" for column in error.columns)
     print(
         "tokendiff will not guess which column holds the model's output. A wrong guess would\n"
