@@ -49,7 +49,19 @@ HOLDOUT = _result(
     "cheap", 30, cost_usd=0.06, differing=3, latency_ms=120.0, failed_fields=["answer"]
 )
 PASSING = SearchOutcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted")
-NOTHING_QUALIFIED = SearchOutcome(CONTROL, [SEARCHED], None, None, 0.84, "exhausted")
+FAILING = _result(
+    "cheap", 70, cost_usd=0.14, differing=21, latency_ms=120.0, failed_fields=["answer"]
+)
+# holdout is None exactly when nothing passed the search, so the candidate here must fail.
+NOTHING_QUALIFIED = SearchOutcome(CONTROL, [FAILING], None, None, 0.84, "exhausted")
+LOST_THE_HOLDOUT = SearchOutcome(
+    CONTROL,
+    [SEARCHED],
+    None,
+    _result("cheap", 30, cost_usd=0.06, differing=15, latency_ms=120.0, failed_fields=["answer"]),
+    0.90,
+    "exhausted",
+)
 
 
 def _render(
@@ -136,7 +148,7 @@ def test_report_says_no_candidate_qualified_when_recommended_is_none(tmp_path: P
 def test_report_shows_sample_diffs_for_each_regressing_candidate(tmp_path: Path) -> None:
     html = _render(tmp_path, NOTHING_QUALIFIED)
     assert "r000" in html and "answer" in html
-    assert "7 of 70" in html  # every differing record counted, five of them shown
+    assert "21 of 70" in html  # every differing record counted, five of them shown
 
 
 def test_whole_output_difference_is_not_rendered_as_zero_fields_failed(tmp_path: Path) -> None:
@@ -240,3 +252,9 @@ def test_a_tolerance_is_shown_only_for_a_rule_that_has_one(tmp_path: Path) -> No
     html = _render(tmp_path, PASSING, spec=spec)
     assert "0.01" in html  # the numeric field's real tolerance
     assert '<td class="num"></td>' in html  # the exact field's, left blank rather than "0"
+
+
+def test_no_candidate_qualified_names_which_of_the_two_reasons_it_was(tmp_path: Path) -> None:
+    assert "none earned a re-score" in _render(tmp_path, NOTHING_QUALIFIED)
+    lost = _render(tmp_path, LOST_THE_HOLDOUT)
+    assert "winner's curse" in lost and "50.0%" in lost

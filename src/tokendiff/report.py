@@ -124,10 +124,22 @@ def _headline(outcome: SearchOutcome, floor: float, floor_accuracy: float) -> st
     recommended = outcome.recommended
     if recommended is None:
         parts.append('<p class="big">No candidate qualified.</p>')
+        if outcome.holdout is None:
+            why = (
+                "No configuration held the accuracy floor during the search, so none earned a "
+                "re-score on the held-out records."
+            )
+        else:
+            why = (
+                f"<code>{_esc(outcome.holdout.candidate.candidate_id)}</code> held the floor "
+                "during the search, then scored "
+                f"{_pct(outcome.holdout.accuracy)} on held-out records it had never seen. "
+                "That gap is the winner's curse the holdout exists to catch, and it is "
+                "reported as a failure rather than a recommendation."
+            )
         parts.append(
-            "<p>No configuration held the accuracy floor on records it had not already been "
-            "scored against, so this run recommends no change. The closest candidate in the "
-            "table below is not a recommendation and must not be read as one.</p>"
+            f"<p>{why} This run recommends no change, and the closest candidate in the table "
+            "below is not a recommendation.</p>"
         )
     else:
         parts.append(
@@ -256,7 +268,9 @@ def _candidate_table(
         '<p class="note">Cost per call is each run\'s measured total divided by the number of '
         "records it scored. The control ran on the search partition and the holdout re-score "
         "on the held-out partition, which hold different numbers of records, so only the "
-        f"per-call column is comparable between rows.{ceiling_note}</p>"
+        "per-call column is comparable between rows. A verdict is about the records in that "
+        "row alone: a recommendation has to pass twice, once during the search and again on "
+        f"held-out records it has never seen.{ceiling_note}</p>"
     )
 
 
