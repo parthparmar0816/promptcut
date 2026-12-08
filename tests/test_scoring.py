@@ -89,6 +89,22 @@ def test_unparseable_baseline_is_a_regression() -> None:
     assert compare("not json", '{"a": 1}', spec).equivalent is False
 
 
+def test_json_baseline_against_prose_candidate_is_a_regression_even_with_a_judge() -> None:
+    rules = {"total": FieldRule.NUMERIC, "vendor": FieldRule.EXACT}
+    spec = FieldSpec(rules, {"total": 0.01}, set())
+    judge = FakeJudge(returns=True)
+    score = compare('{"total": 100, "vendor": "Acme"}', "The total is 100 from Acme.", spec, judge)
+    assert score.equivalent is False and judge.calls == []
+
+
+def test_prose_baseline_against_json_candidate_is_a_regression_even_with_a_judge() -> None:
+    rules = {"total": FieldRule.NUMERIC, "vendor": FieldRule.EXACT}
+    spec = FieldSpec(rules, {"total": 0.01}, set())
+    judge = FakeJudge(returns=True)
+    score = compare("The total is 100 from Acme.", '{"total": 100, "vendor": "Acme"}', spec, judge)
+    assert score.equivalent is False and judge.calls == []
+
+
 def test_missing_field_in_candidate_is_a_regression() -> None:
     spec = FieldSpec({"a": FieldRule.EXACT, "b": FieldRule.EXACT}, {}, set())
     score = compare('{"a":1,"b":2}', '{"a":1}', spec)

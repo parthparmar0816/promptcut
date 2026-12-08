@@ -150,7 +150,7 @@ def _parse_object(output: str) -> dict[str, Any] | None:
 
 
 def _whole_output_equivalent(baseline: str, candidate: str, judge: Judge | None) -> bool:
-    """Compare two outputs that are not both JSON objects.
+    """Compare two outputs when neither side is a JSON object, as in a free-text pipeline.
 
     Args:
         baseline: The raw baseline output.
@@ -178,9 +178,12 @@ def compare(
 
     When both sides are JSON objects they are compared field by field over the union of their
     keys, so a dropped field and an invented field are both regressions; presence is checked
-    before the rule, so even a field ruled IGNORE must be present on both sides. Otherwise the
-    whole outputs are compared: byte-identical passes, else the judge decides, else the record
-    is a regression. Values are never normalized for case, whitespace or Unicode form.
+    before the rule, so even a field ruled IGNORE must be present on both sides. When neither
+    side is a JSON object the pipeline is free text, and the whole outputs are compared:
+    byte-identical passes, else the judge decides, else the record is a regression. When exactly
+    one side is a JSON object the structural contract has changed, which is a regression on its
+    own terms and is never put to the judge. Values are never normalized for case, whitespace or
+    Unicode form.
 
     Args:
         baseline: The output the client's current pipeline produced.
@@ -195,8 +198,11 @@ def compare(
     """
     parsed_baseline = _parse_object(baseline)
     parsed_candidate = _parse_object(candidate)
-    if parsed_baseline is None or parsed_candidate is None:
+    if parsed_baseline is None and parsed_candidate is None:
         return RecordScore(record_id, _whole_output_equivalent(baseline, candidate, judge), [])
+    if parsed_baseline is None or parsed_candidate is None:
+        # One side structured and the other not is a broken contract, and no judge can rescue it.
+        return RecordScore(record_id, False, [])
     failed = [
         field
         for field in sorted(parsed_baseline.keys() | parsed_candidate.keys())
