@@ -172,60 +172,67 @@ def _headline(outcome: SearchOutcome, floor: float, floor_accuracy: float) -> st
 
 
 def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
-    """Render the monthly projection, naming the volume it rests on and labelling an estimate."""
+    """Render what the run measured per call, and a monthly figure only when volume is known.
+
+    Args:
+        outcome: What the search measured.
+        monthly_calls: The client's real monthly volume, or None.
+
+    Returns:
+        The per-call rates and the percentage saving, which are measured and need no
+        assumption, plus a monthly projection only when a real volume was supplied. With no
+        volume there is no monthly figure: extrapolating one would assume the exported sample
+        is a month of traffic, and a sample is exported precisely because there is more of it.
+        That guess would be the first number a reader's eye lands on, and a fabricated headline
+        discredits every measured number under it.
+    """
+    heading = "<h2>What this saves</h2>"
     recommended = outcome.recommended
     if recommended is None:
         return (
-            "<h2>Monthly projection</h2>\n<p>No candidate qualified, so there is no saving to "
-            "project. Changing nothing costs nothing.</p>"
+            f"{heading}\n<p>No candidate qualified, so there is no saving to project. "
+            "Changing nothing costs nothing.</p>"
         )
     now = _per_call(outcome.control)
     after = _per_call(recommended)
     saving = now - after
-    rates = (
-        f'<p class="note">Measured rates: {_rate(now)} a call now, {_rate(after)} a call '
-        "recommended.</p>"
-    )
     if saving <= 0:
         return (
-            "<h2>Monthly projection</h2>\n<p>The recommended configuration does not cost less "
-            f"per call than the control ({_rate(after)} against {_rate(now)}), so there is "
-            "<strong>no saving</strong> to project. It qualified on accuracy and latency "
-            f"alone.</p>\n{rates}"
+            f"{heading}\n<p>The recommended configuration does not cost less per call than "
+            f"the control ({_rate(after)} against {_rate(now)}), so there is <strong>no "
+            "saving</strong> to project. It qualified on accuracy and latency alone.</p>"
         )
     # Reachable only when saving > 0, which forces now > after >= 0, so now is never zero.
     share = _pct(saving / now)
+    measured = (
+        f"<p>Measured, per call: <strong>{_rate(now)}</strong> now against "
+        f"<strong>{_rate(after)}</strong> recommended — a saving of <strong>{share}</strong> "
+        "of this call site's spend.</p>"
+    )
     if monthly_calls is None:
-        # The holdout is scored on every record the search did not take, so the two partitions
-        # together are the whole scorable sample.
-        calls = len(outcome.control.scores) + len(recommended.scores)
-        basis = (
-            f"<p>No monthly call volume was supplied, so this projection treats the "
-            f"{calls:,} scorable records in the sample as one month of this call site's "
-            f"traffic.</p>"
+        return (
+            f"{heading}\n{measured}\n"
+            '<p class="warn"><strong>No monthly figure is given</strong>, because no monthly '
+            "call volume was supplied. Extrapolating one from this sample would assume the "
+            "sample is a month of your traffic, and it almost never is: a sample is exported "
+            "precisely because there is far more of it. Rather than lead with a fabricated "
+            "number, tokendiff reports only what it measured. Supply your real monthly volume "
+            "(<code>monthly_calls</code> in the run configuration), or apply the percentage "
+            "above to an actual bill — the percentage is the same either way.</p>"
         )
-        caveat = (
-            '<p class="warn">This figure is an <strong>estimate</strong>. It assumes the '
-            "sample's mix is representative of the month, and that a month's volume matches "
-            "the sample's. Supply the real monthly volume, or an actual bill, to replace it.</p>"
-        )
-    else:
-        calls = monthly_calls
-        basis = (
-            f"<p>Using the <strong>supplied</strong> monthly volume of {calls:,} calls, with "
-            "the per-call rates measured on this run's sample.</p>"
-        )
-        caveat = ""
     rows = [
-        ("Current monthly cost", _money(now * calls)),
-        ("Recommended monthly cost", _money(after * calls)),
-        ("Monthly saving", f"{_money(saving * calls)} ({share})"),
+        ("Current monthly cost", _money(now * monthly_calls)),
+        ("Recommended monthly cost", _money(after * monthly_calls)),
+        ("Monthly saving", f"{_money(saving * monthly_calls)} ({share})"),
     ]
     body = "\n".join(
         f'<tr><th>{label}</th><td class="num">{value}</td></tr>' for label, value in rows
     )
     return (
-        f"<h2>Monthly projection</h2>\n{basis}\n<table>{body}</table>\n{rates}\n{caveat}"
+        f"{heading}\n{measured}\n<h3>Monthly projection</h3>\n"
+        f"<p>Using the <strong>supplied</strong> monthly volume of {monthly_calls:,} calls, "
+        "with the per-call rates measured on this run's sample.</p>\n"
+        f"<table>{body}</table>"
     )
 
 
@@ -433,8 +440,9 @@ def render(
         outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
             result while ``outcome.control`` was measured on the **search** partition, so the
             two are only ever compared per call.
-        monthly_calls: The client's real monthly volume for this call site, or None to
-            extrapolate from the sample and say so.
+        monthly_calls: The client's real monthly volume for this call site, or None. With
+            None the report gives the measured per-call figures and no monthly one, rather
+            than guessing a volume it cannot know.
         out: Where to write the file.
         floor: The share of the control's accuracy a candidate had to hold, such as 0.98.
             Shown beside the control's accuracy, since neither number means anything alone.

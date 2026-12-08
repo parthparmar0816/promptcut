@@ -46,7 +46,7 @@ floor: 0.98             # share of the control's accuracy a candidate must hold
 budget_usd: 5.0         # spend ceiling for the search
 seed: 7                 # fixes the search/holdout split
 latency_ceiling_ms: 2000        # optional; a slower candidate is excluded outright
-monthly_calls: 120000           # optional; real volume beats an extrapolation
+monthly_calls: 120000           # optional; without it, no monthly figure is given
 param_grid: { temperature: [0.0] }          # optional
 prompt_variants: { my_rewrite: "..." }      # optional, your own prompt variants
 mapping:                # which columns are which; never inferred
@@ -85,6 +85,10 @@ non-zero exit** — there is no such thing as a partial report.
   `control accuracy × floor`, so an accuracy figure means nothing without it.
 - **Costs are per call, never totals.** The control runs on the search partition and the
   recommendation on a held-out partition, and those hold different numbers of records.
+- **No monthly figure without a real monthly volume.** The per-call rates and the percentage
+  saving are measured and need no assumption. A monthly number would need to assume your
+  exported sample is a month of traffic, which it almost never is, so tokendiff does not
+  guess one: set `monthly_calls`, or apply the percentage to an actual bill.
 - **The recommendation is a holdout score.** The cheapest candidate that passes the search is
   re-scored on records the search never saw; that number is the one reported. If it fails
   there, the report says *no candidate qualified* rather than offering the least-bad one.

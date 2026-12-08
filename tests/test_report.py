@@ -123,11 +123,20 @@ def test_equal_cost_per_call_reports_no_saving(tmp_path: Path) -> None:
     assert "57.1" not in html  # ($0.70 - $0.30) / $0.70
 
 
-def test_report_labels_projection_as_an_estimate_when_extrapolated(tmp_path: Path) -> None:
+def test_report_refuses_a_monthly_figure_when_volume_was_not_supplied(tmp_path: Path) -> None:
     html = _render(tmp_path, PASSING, monthly_calls=None)
-    assert "estimate" in html.lower()
-    assert "representative" in html.lower()
-    assert "$0.80" in html  # $0.008000 a call over the 100 sampled records
+    assert "No monthly figure is given" in html
+    assert "$0.80" not in html  # the sample-as-a-month guess it used to lead with
+    assert "Monthly saving" not in html and "Monthly projection" not in html
+    assert "monthly_calls" in html  # and what to supply to get one
+
+
+def test_the_measured_per_call_saving_leads_whether_or_not_volume_was_supplied(
+    tmp_path: Path,
+) -> None:
+    # The percentage needs no volume assumption, so it is the same number either way.
+    assert "80.0%" in _render(tmp_path, PASSING, monthly_calls=None)
+    assert "80.0%" in _render(tmp_path, PASSING, monthly_calls=100_000)
 
 
 def test_report_uses_supplied_monthly_volume_when_given(tmp_path: Path) -> None:
