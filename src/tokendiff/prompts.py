@@ -29,12 +29,18 @@ def variants(template: str, extra: dict[str, str] | None = None) -> list[tuple[s
         then ``collapse_whitespace`` and ``drop_examples``, then the ``extra`` variants. A
         variant whose text equals an earlier one is dropped, so a no-op transform vanishes
         instead of costing a duplicate replay.
+
+    Raises:
+        ValueError: If an ``extra`` key reuses a built-in variant id.
     """
     built = [
         ("identity", template),
         ("collapse_whitespace", _collapse_whitespace(template)),
         ("drop_examples", _drop_examples(template)),
     ]
+    clashes = sorted({vid for vid, _ in built} & set(extra or {}))
+    if clashes:
+        raise ValueError(f"extra variant ids collide with built-in ids: {clashes}")
     seen: set[str] = set()
     unique = []
     for variant_id, text in built + list((extra or {}).items()):

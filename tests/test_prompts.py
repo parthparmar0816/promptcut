@@ -1,5 +1,7 @@
 """Tests for mechanical prompt variants: identity first, deterministic text transforms only."""
 
+import pytest
+
 from tokendiff.prompts import variants
 
 
@@ -64,6 +66,12 @@ def test_drop_examples_keeps_non_ascii_paragraphs() -> None:
     assert _text("drop_examples", template) == "નમસ્તે\n\nदुनिया"
 
 
-def test_client_supplied_variants_are_included_after_builtins() -> None:
+def test_client_supplied_variant_with_distinct_text_is_kept() -> None:
     result = variants("hello", {"terse": "hi"})
     assert result == [("identity", "hello"), ("terse", "hi")]
+
+
+@pytest.mark.parametrize("builtin_id", ["identity", "collapse_whitespace", "drop_examples"])
+def test_extra_key_colliding_with_a_builtin_id_raises(builtin_id: str) -> None:
+    with pytest.raises(ValueError, match=builtin_id):
+        variants("hello", {builtin_id: "something else"})
