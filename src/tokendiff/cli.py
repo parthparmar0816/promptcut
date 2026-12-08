@@ -191,6 +191,21 @@ def _report_ambiguous_schema(error: AmbiguousSchema, traffic: Path, config: Path
     )
 
 
+def _warn_if_stale(out: Path, existed: bool) -> None:
+    """Say that an earlier report is still sitting at the output path after a failed run.
+
+    Args:
+        out: The output path.
+        existed: Whether a file was already there when the run started.
+    """
+    if existed:
+        print(
+            f"tokendiff: no report was written. The file at {out} is from an earlier run and "
+            "has not been updated; do not forward it as this run's result.",
+            file=sys.stderr,
+        )
+
+
 def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> int:
     """Ingest, search and report one call site.
 
@@ -291,10 +306,13 @@ def main(
     run.add_argument("--config", required=True, help="Run configuration: models, floor, budget.")
     run.add_argument("--out", required=True, help="Where to write the HTML report.")
     args = parser.parse_args(argv)
+    out = Path(args.out)
+    stale = out.is_file()
     try:
         return _run(args, runner)
     except AmbiguousSchema as error:
         _report_ambiguous_schema(error, Path(args.traffic), Path(args.config))
+        _warn_if_stale(out, stale)
         return 2
     except (
         ControlTooNoisy,
@@ -306,4 +324,5 @@ def main(
         yaml.YAMLError,
     ) as error:
         print(f"tokendiff: {error}", file=sys.stderr)
+        _warn_if_stale(out, stale)
         return 1

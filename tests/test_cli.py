@@ -229,3 +229,14 @@ def test_cli_refuses_an_out_path_that_is_a_directory(
     code, _ = _run_cli(tmp_path, fake, out=tmp_path)
     assert code == 1 and fake.models == []
     assert "is a directory" in capsys.readouterr().err
+
+
+def test_cli_warns_that_an_earlier_report_was_not_updated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "report.html"
+    out.write_text("yesterday's results", encoding="utf-8")
+    code, _ = _run_cli(tmp_path, Fake(COSTS, fail=True), out=out)
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == "yesterday's results"  # not silently deleted
+    assert "from an earlier run" in capsys.readouterr().err

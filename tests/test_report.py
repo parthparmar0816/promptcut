@@ -297,3 +297,8 @@ def test_a_genuine_accuracy_loss_on_the_holdout_is_still_named_as_one(tmp_path: 
 def test_the_floor_equation_shows_the_floor_it_actually_used(tmp_path: Path) -> None:
     # 0.995 formatted to two places would print "x 0.99", an equation that does not reconcile.
     assert "× 0.995" in _render(tmp_path, PASSING, floor=0.995)
+
+
+def test_nothing_partial_is_left_beside_the_published_report(tmp_path: Path) -> None:
+    _render(tmp_path, PASSING)
+    assert [path.name for path in tmp_path.iterdir()] == ["report.html"]

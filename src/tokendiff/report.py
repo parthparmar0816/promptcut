@@ -547,7 +547,8 @@ def render(
 
     The file has no external reference of any kind — no script src, no stylesheet link, no CDN
     and no web font — so it renders from a ``file://`` URL on a machine with no network. It is
-    written as UTF-8 and declares it, so non-Latin field names render as themselves.
+    written as UTF-8 and declares it, so non-Latin field names render as themselves, and it is
+    published by rename, so nothing partial ever appears at ``out``.
 
     Args:
         outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
@@ -590,5 +591,9 @@ def render(
         "<title>tokendiff report</title>\n"
         f"<style>{_STYLE}</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n"
     )
-    out.write_text(document, encoding="utf-8")
+    # Published by rename, so an interrupted write cannot leave a partial report at the path
+    # a client opens, and the previous one stands until this one is whole.
+    partial = out.with_name(f"{out.name}.partial")
+    partial.write_text(document, encoding="utf-8")
+    partial.replace(out)
     return out
