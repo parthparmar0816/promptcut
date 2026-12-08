@@ -1,3 +1,5 @@
+"""Tests for the core dataclasses."""
+
 import pytest
 
 from tokendiff.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
