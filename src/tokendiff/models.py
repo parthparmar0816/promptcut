@@ -100,8 +100,13 @@ class CandidateResult:
             latency_p50_ms: Median call latency in milliseconds.
 
         Returns:
-            A result whose accuracy is the fraction of scores that are equivalent, or 0.0 when
-            there are no scores.
+            A result whose accuracy is the fraction of scores where equivalent is True.
+
+        Raises:
+            ValueError: If scores is empty, since 0.0 would be indistinguishable from every
+                record failing.
         """
-        accuracy = sum(s.equivalent for s in scores) / len(scores) if scores else 0.0
+        if not scores:
+            raise ValueError("cannot compute accuracy from empty scores")
+        accuracy = sum(s.equivalent is True for s in scores) / len(scores)
         return cls(candidate, accuracy, cost_usd, latency_p50_ms, scores)

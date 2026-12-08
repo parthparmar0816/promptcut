@@ -20,6 +20,6 @@ def test_candidate_result_accuracy_is_fraction_equivalent(candidate: Candidate) 
     assert result.accuracy == 0.5
 
 
-def test_candidate_result_accuracy_with_no_scores_is_zero(candidate: Candidate) -> None:
-    result = CandidateResult.from_scores(candidate, [], cost_usd=0.0, latency_p50_ms=0.0)
-    assert result.accuracy == 0.0
+def test_candidate_result_with_no_scores_raises(candidate: Candidate) -> None:
+    with pytest.raises(ValueError, match="empty scores"):
+        CandidateResult.from_scores(candidate, [], cost_usd=0.0, latency_p50_ms=0.0)
