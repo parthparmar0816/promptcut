@@ -154,3 +154,11 @@ def test_failure_message_includes_stderr(tmp_path: Path) -> None:
 
     with pytest.raises(PromptfooError, match="OPENAI_API_KEY is not set"):
         run_candidate(CAND, RECS, workdir=tmp_path, runner=boom)
+
+
+@pytest.mark.parametrize("field", ["cost", "latencyMs"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1, -0.5])
+def test_non_finite_or_negative_numbers_raise(tmp_path: Path, field: str, value: float) -> None:
+    bad = _json([_result(0), _result(1), _result(2, **{field: value})])
+    with pytest.raises(PromptfooError):
+        run_candidate(CAND, RECS, workdir=tmp_path, runner=lambda *_: bad)
