@@ -1,0 +1,168 @@
+{
+  "prompt": "You extract structured information from business documents.\nRecord every fact someone filing this document would need later: dates, names,\nreference numbers, amounts, quantities and deadlines.\n\nGive the document a short title and a one-sentence summary of what it is.\n\nFile it under a category. Some categories fix the field names they expect; when you\nfile under one of those, use those names exactly as written, and leave out any the\ndocument does not contain. Do not rename them and do not invent a value to fill one.\nAny other fact you find still belongs in the output under a name you choose: a listed\nfield is a floor, not a limit.\n\nWhen the document itemises what it charges for, record each line item separately\nrather than only the total.\n\nKnown categories:\n\n- Invoice: a supplier's request for payment for goods or services supplied.\n  Fields to map when filing here: invoice_number, date, total\n- Receipt: proof that a payment has already been made.\n  Fields to map when filing here: receipt_number, date, amount_paid\n- Utility bill: a periodic charge for a metered service such as electricity,\n  water, gas or telecoms.\n  Fields to map when filing here: account_number, amount_due\n\nThis list is not a menu you must pick from, and the shortness of it is not a reason\nto reuse one. Unless the document is an instance of one of those definitions, the\ncorrect answer is a new category.\n\nDocument:\n{{text}}",
+  "model": "ollama:chat:llama3.2:latest",
+  "params": {
+    "temperature": 0.0,
+    "format": {
+      "description": "Everything the model extracts from one document in a single call.",
+      "properties": {
+        "title": {
+          "description": "Short human-readable title",
+          "title": "Title",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Two-sentence summary",
+          "title": "Summary",
+          "type": "string"
+        },
+        "doc_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Primary document date",
+          "title": "Doc Date"
+        },
+        "counterparty": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The other party named in the document",
+          "title": "Counterparty"
+        },
+        "category_name": {
+          "description": "Chosen or proposed category",
+          "title": "Category Name",
+          "type": "string"
+        },
+        "category_is_new": {
+          "description": "True when proposing a new category",
+          "title": "Category Is New",
+          "type": "boolean"
+        },
+        "category_description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Definition, required when proposing",
+          "title": "Category Description"
+        },
+        "fields": {
+          "description": "Extracted key information",
+          "items": {
+            "description": "One extracted fact as a name and its value.",
+            "properties": {
+              "key": {
+                "description": "Field name",
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Field value as written in the document",
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "KeyValue",
+            "type": "object"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "items": {
+          "description": "One entry per line the document bills or itemises, in document order. Empty when the document itemises nothing.",
+          "items": {
+            "description": "One row of a receipt, bill or invoice.\n\nEvery value stays a string, as the flat `fields` map does: an OCR'd\nquantity is not reliably a number, and a reviewer correcting one should\nnot have to satisfy a parser first.",
+            "properties": {
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "quantity": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Quantity"
+              },
+              "unit_price": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Unit Price"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Amount"
+              }
+            },
+            "required": [
+              "description"
+            ],
+            "title": "LineItem",
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "confidence": {
+          "description": "Extraction confidence between 0 and 1",
+          "title": "Confidence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "title",
+        "summary",
+        "category_name",
+        "category_is_new",
+        "fields",
+        "confidence"
+      ],
+      "title": "RecordDraft",
+      "type": "object"
+    }
+  }
+}
