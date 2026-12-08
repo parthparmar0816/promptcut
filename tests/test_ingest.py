@@ -152,3 +152,13 @@ def test_call_definition_rejects_unknown_suffix_naming_it(tmp_path: Path) -> Non
     path.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match=r"\.toml"):
         load_call_definition(path)
+
+
+def test_mapping_rejects_misspelled_key() -> None:
+    with pytest.raises(ValidationError, match="error_feild"):
+        Mapping(inputs=["doc"], baseline_output="out", error_feild="err")  # type: ignore[call-arg]
+
+
+def test_call_definition_rejects_misspelled_key(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="parms"):
+        load_call_definition(write_yaml(tmp_path, prompt="p", model="m", parms={"t": 0}))

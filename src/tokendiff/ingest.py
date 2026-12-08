@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from tokendiff.models import CallDefinition, Record
 
@@ -45,6 +45,8 @@ class AmbiguousSchema(Exception):
 class Mapping(BaseModel):
     """Explicit assignment of log columns to the fields of a Record."""
 
+    model_config = ConfigDict(extra="forbid")
+
     inputs: list[str]
     baseline_output: str
     record_id: str | None = None
@@ -53,6 +55,8 @@ class Mapping(BaseModel):
 
 class _CallDefinitionFile(BaseModel):
     """Schema of the call definition file; prompt and model are required."""
+
+    model_config = ConfigDict(extra="forbid")
 
     prompt: str
     model: str
