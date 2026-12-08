@@ -1,0 +1,121 @@
+"""Trust boundary: turn a client's log export and call definition into validated tokendiff types.
+
+Ingest fails loudly rather than guessing. A wrong guess about which column holds the model's
+output would silently corrupt every downstream number, so column mappings are never inferred.
+"""
+
+import csv
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+from tokendiff.models import CallDefinition, Record
+
+
+class AmbiguousSchema(Exception):
+    """Raised when rows are normalized without an explicit column mapping.
+
+    Attributes:
+        columns: Every column name seen across the rows, for the user to map by hand.
+    """
+
+    def __init__(self, columns: list[str]) -> None:
+        """Record the columns seen.
+
+        Args:
+            columns: Every column name seen across the rows.
+        """
+        super().__init__(f"no mapping supplied; columns seen: {columns}")
+        self.columns = columns
+
+
+class Mapping(BaseModel):
+    """Explicit assignment of log columns to the fields of a Record."""
+
+    inputs: list[str]
+    baseline_output: str
+    record_id: str | None = None
+    error_field: str | None = None
+
+
+class _CallDefinitionFile(BaseModel):
+    """Schema of the call definition file; prompt and model are required."""
+
+    prompt: str
+    model: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+def load(path: Path) -> list[dict[str, Any]]:
+    """Read a log export into row dictionaries, dispatching on file suffix.
+
+    Args:
+        path: A `.jsonl`, `.csv` or `.json` file, read as UTF-8.
+
+    Returns:
+        One dict per row. CSV values are always strings.
+
+    Raises:
+        ValueError: If the suffix is not supported.
+    """
+    suffix = path.suffix.lower()
+    with path.open(encoding="utf-8", newline="") as f:
+        if suffix == ".jsonl":
+            return [json.loads(line) for line in f if line.strip()]
+        if suffix == ".csv":
+            return list(csv.DictReader(f))
+        if suffix == ".json":
+            rows: list[dict[str, Any]] = json.load(f)
+            return rows
+    raise ValueError(f"unsupported log format {suffix!r}; expected .jsonl, .csv or .json")
+
+
+def normalize(rows: list[dict[str, Any]], mapping: Mapping | None) -> list[Record]:
+    """Convert raw rows to Records using an explicit column mapping.
+
+    Records whose production call errored are kept and flagged, not dropped, so the error
+    count can be reported separately.
+
+    Args:
+        rows: Raw rows from `load`.
+        mapping: Which columns hold inputs, output, id and error. Never inferred.
+
+    Returns:
+        One Record per row. Without a mapped id, the row index is the id.
+
+    Raises:
+        AmbiguousSchema: If mapping is None, carrying every column seen.
+        KeyError: If a mapped column is absent from a row.
+    """
+    if mapping is None:
+        raise AmbiguousSchema(list(dict.fromkeys(col for row in rows for col in row)))
+    return [
+        Record(
+            record_id=str(row[mapping.record_id]) if mapping.record_id else str(i),
+            inputs={col: row[col] for col in mapping.inputs},
+            baseline_output=row[mapping.baseline_output],
+            errored=bool(mapping.error_field and row[mapping.error_field]),
+        )
+        for i, row in enumerate(rows)
+    ]
+
+
+def load_call_definition(path: Path) -> CallDefinition:
+    """Read and validate a call definition file.
+
+    Args:
+        path: A YAML or JSON file (JSON is valid YAML) with `prompt`, `model` and optional
+            `params`, read as UTF-8.
+
+    Returns:
+        The validated call definition.
+
+    Raises:
+        pydantic.ValidationError: If `prompt` or `model` is missing or malformed.
+    """
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parsed = _CallDefinitionFile.model_validate(raw)
+    return CallDefinition(parsed.prompt, parsed.model, parsed.params)
