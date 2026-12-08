@@ -90,6 +90,26 @@ def _load_config(path: Path) -> _Config:
     return _Config.model_validate(raw or {})
 
 
+def _check_writable(out: Path) -> None:
+    """Refuse an output path before the run starts, so a typo cannot cost a paid run.
+
+    Args:
+        out: Where the report is to be written.
+
+    Raises:
+        ValueError: If the path names a directory, or its parent is missing or unwritable.
+            `render` is the last step of a run: a path that fails there discards results the
+            client has already paid for, after the budget is spent and with the corpus about
+            to be deleted. Checked first, the same typo costs nothing.
+    """
+    if out.is_dir():
+        raise ValueError(f"--out {out} is a directory; name the file to write")
+    if not out.parent.is_dir():
+        raise ValueError(f"--out directory {out.parent} does not exist; create it first")
+    if not os.access(out.parent, os.W_OK):
+        raise ValueError(f"--out directory {out.parent} is not writable")
+
+
 def _comparison_spec(config: _Config, outputs: list[str]) -> tuple[FieldSpec, list[str]]:
     """Choose the comparison rules and find the fields they leave to a judge.
 
@@ -183,10 +203,12 @@ def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> 
 
     Raises:
         AmbiguousSchema: If the configuration supplies no column mapping.
-        ValueError: If the mapping names a column the traffic does not hold.
+        ValueError: If the output path cannot be written, or the mapping names a column the
+            traffic does not hold.
         Exception: Every other failure propagates to `main`, which exits non-zero without
             writing a report.
     """
+    _check_writable(Path(args.out))
     config = _load_config(Path(args.config))
     call_def = load_call_definition(Path(args.call_def))
     traffic = Path(args.traffic)

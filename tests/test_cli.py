@@ -94,8 +94,10 @@ def _write_config(tmp_path: Path, **overrides: Any) -> Path:
     return path
 
 
-def _run_cli(tmp_path: Path, fake: Fake, **overrides: Any) -> tuple[int, Path]:
-    out = tmp_path / "report.html"
+def _run_cli(
+    tmp_path: Path, fake: Fake, *, out: Path | None = None, **overrides: Any
+) -> tuple[int, Path]:
+    out = tmp_path / "report.html" if out is None else out
     code = main(
         [
             "run",
@@ -208,3 +210,22 @@ def test_cli_names_the_mapped_column_a_row_is_missing(
     code, out = _run_cli(tmp_path, Fake(COSTS), mapping=mapping)
     assert code == 1 and not out.exists()
     assert "respones" in capsys.readouterr().err
+
+
+def test_cli_refuses_an_unwritable_out_path_before_spending_anything(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake, out=tmp_path / "nope" / "report.html")
+    assert code == 1 and not out.exists()
+    assert fake.models == []  # nothing was replayed, so nothing was paid for
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_cli_refuses_an_out_path_that_is_a_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake(COSTS)
+    code, _ = _run_cli(tmp_path, fake, out=tmp_path)
+    assert code == 1 and fake.models == []
+    assert "is a directory" in capsys.readouterr().err
