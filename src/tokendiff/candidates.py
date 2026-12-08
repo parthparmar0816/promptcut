@@ -44,6 +44,8 @@ def build_candidates(
 
     Raises:
         NoModelsConfigured: If ``models`` is empty.
+        ValueError: If duplicate models, variant ids or grid values would give two candidates
+            the same id, which would silently collapse them in any table keyed by id.
     """
     if not models:
         raise NoModelsConfigured("no candidate models configured; refusing to pick a default")
@@ -59,4 +61,8 @@ def build_candidates(
         params = {**call_def.params, **point}
         candidate_id = f"{model}|{variant_id}|{_param_hash(params)}"
         candidates.append(Candidate(candidate_id, model, prompt, params))
+    ids = [c.candidate_id for c in candidates]
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate candidate ids from duplicate config entries: {duplicates}")
     return candidates

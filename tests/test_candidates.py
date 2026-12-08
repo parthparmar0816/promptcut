@@ -111,3 +111,28 @@ def test_the_call_definitions_own_model_is_never_substituted() -> None:
         CALL_DEF, models=["only-approved"], prompt_variants=VARIANTS, param_grid={}
     )
     assert {c.model for c in result} == {"only-approved"}
+
+
+def test_duplicate_models_raise_rather_than_share_an_id() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        build_candidates(CALL_DEF, models=["m", "m"], prompt_variants=VARIANTS[:1], param_grid={})
+
+
+def test_duplicate_grid_values_raise_rather_than_share_an_id() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        build_candidates(
+            CALL_DEF,
+            models=["m"],
+            prompt_variants=VARIANTS[:1],
+            param_grid={"temperature": [0.0, 0.0]},
+        )
+
+
+def test_duplicate_variant_ids_raise_rather_than_share_an_id() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        build_candidates(
+            CALL_DEF,
+            models=["m"],
+            prompt_variants=[("identity", "p"), ("identity", "q")],
+            param_grid={},
+        )
