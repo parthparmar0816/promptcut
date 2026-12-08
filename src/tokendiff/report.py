@@ -1,0 +1,451 @@
+"""Render one run's evidence as a single self-contained HTML file.
+
+This is the only part of tokendiff a client ever sees, and the artifact they forward to whoever
+signs the invoice, so a number that is wrong here is not an internal defect but a false claim
+made to someone who will act on it.
+
+Three rules shape the whole module. Cost is always reported **per call**: the control ran on
+the search partition and a recommendation on the holdout, those partitions hold different
+numbers of records, and subtracting their totals would manufacture a saving out of the split
+ratio alone. Only structured results reach this file: no exception text, no provider stderr and
+no client output values, because the report travels further than the machine that made it. And
+every interpolated string is escaped, since client field names and record ids are the one place
+a ``<script>`` can arrive from.
+"""
+
+import html
+from collections.abc import Sequence
+from pathlib import Path
+
+from tokendiff.models import CandidateResult, FieldRule, FieldSpec, RecordScore
+from tokendiff.search import SearchOutcome, _passes
+
+MAX_SAMPLE_DIFFS = 5
+
+_STYLE = """
+body { font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  color: #16181d; background: #fff; margin: 0 auto; padding: 2.5rem 1.5rem; max-width: 62rem; }
+h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+h2 { font-size: 1.15rem; margin: 2.2rem 0 .5rem; border-bottom: 1px solid #e3e5ea;
+  padding-bottom: .3rem; }
+h3 { font-size: 1rem; margin: 1.4rem 0 .3rem; }
+table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .92rem; }
+th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #e3e5ea;
+  vertical-align: top; }
+th { background: #f6f7f9; font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pass { color: #15663a; font-weight: 600; }
+.fail { color: #9a2419; font-weight: 600; }
+.headline { border: 2px solid #16181d; border-radius: 6px; padding: 1rem 1.25rem; }
+.headline p { margin: .4rem 0; }
+.big { font-size: 1.3rem; font-weight: 700; }
+.note { color: #4a4f59; font-size: .88rem; }
+.warn { background: #fff6e5; border-left: 4px solid #c47d00; padding: .6rem .9rem;
+  margin: .6rem 0; }
+ul { margin: .4rem 0 .4rem 1.3rem; padding: 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+"""
+
+
+def _esc(value: object) -> str:
+    """Escape a value for HTML text, so a client field name can never become markup."""
+    return html.escape(str(value))
+
+
+def _pct(fraction: float) -> str:
+    """Format a fraction as a percentage."""
+    return f"{fraction:.1%}"
+
+
+def _money(amount: float) -> str:
+    """Format a monthly or run total in dollars."""
+    return f"${amount:,.2f}"
+
+
+def _rate(amount: float) -> str:
+    """Format a per-call rate, which is small enough to need six decimal places."""
+    return f"${amount:.6f}"
+
+
+def _per_call(result: CandidateResult) -> float:
+    """Return one call's measured cost.
+
+    Args:
+        result: A run's aggregate result.
+
+    Returns:
+        The run's total cost divided by the records it scored. Totals are never comparable
+        between runs on different partitions; this is the figure that is.
+    """
+    return result.cost_usd / len(result.scores)
+
+
+def _regressions(result: CandidateResult) -> list[RecordScore]:
+    """Return the records a candidate did not reproduce.
+
+    Args:
+        result: A run's aggregate result.
+
+    Returns:
+        Every score whose ``equivalent`` is False. ``equivalent`` is the sole authority:
+        a structural mismatch and a judged-not-equivalent record both carry no failed fields.
+    """
+    return [s for s in result.scores if not s.equivalent]
+
+
+def _labelled(outcome: SearchOutcome) -> list[tuple[str, CandidateResult]]:
+    """Pair every replayed candidate with the label it is shown under.
+
+    Args:
+        outcome: The search outcome.
+
+    Returns:
+        The searched candidates in run order, then the holdout re-score if one happened. The
+        holdout carries the winner's id, so it is labelled apart from its search-partition row.
+    """
+    rows = [(r.candidate.candidate_id, r) for r in outcome.searched]
+    if outcome.holdout is not None:
+        rows.append((f"{outcome.holdout.candidate.candidate_id} (holdout re-score)",
+                     outcome.holdout))
+    return rows
+
+
+def _verdict(result: CandidateResult, floor_accuracy: float, ceiling: float | None) -> str:
+    """Render a candidate's pass or fail, using the search's own predicate so the two agree."""
+    if _passes(result, floor_accuracy, ceiling):
+        return '<span class="pass">pass</span>'
+    return '<span class="fail">fail</span>'
+
+
+def _headline(outcome: SearchOutcome, floor: float, floor_accuracy: float) -> str:
+    """Render the recommendation, or its explicit absence, beside the floor it had to clear."""
+    control = outcome.control
+    parts = ['<div class="headline">']
+    recommended = outcome.recommended
+    if recommended is None:
+        parts.append('<p class="big">No candidate qualified.</p>')
+        parts.append(
+            "<p>No configuration held the accuracy floor on records it had not already been "
+            "scored against, so this run recommends no change. The closest candidate in the "
+            "table below is not a recommendation and must not be read as one.</p>"
+        )
+    else:
+        parts.append(
+            f'<p class="big">Recommended: <code>{_esc(recommended.candidate.candidate_id)}</code>'
+            "</p>"
+        )
+        parts.append(
+            f"<p>Model <code>{_esc(recommended.candidate.model)}</code>, scored on "
+            f"{len(recommended.scores)} held-out records that the search never touched.</p>"
+        )
+        parts.append(
+            f"<p>Accuracy {_pct(recommended.accuracy)} against the control's "
+            f"{_pct(control.accuracy)}. Median latency "
+            f"{recommended.latency_p50_ms:,.0f} ms against {control.latency_p50_ms:,.0f} ms.</p>"
+        )
+    parts.append(
+        f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
+        f"{len(control.scores)} records. Effective floor "
+        f"<strong>{_pct(floor_accuracy)}</strong> = {_pct(control.accuracy)} × {floor:.2f}.</p>"
+    )
+    parts.append(
+        '<p class="note">The floor is relative, never absolute. The control is your own '
+        "unchanged configuration replayed against its own logged outputs, so the gap between "
+        "its accuracy and 100% is this pipeline's own sampling noise, not a regression. Read "
+        "the two numbers together: an impressive-looking accuracy means nothing without the "
+        "floor it was measured against.</p>"
+    )
+    parts.append("</div>")
+    return "\n".join(parts)
+
+
+def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
+    """Render the monthly projection, naming the volume it rests on and labelling an estimate."""
+    recommended = outcome.recommended
+    if recommended is None:
+        return (
+            "<h2>Monthly projection</h2>\n<p>No candidate qualified, so there is no saving to "
+            "project. Changing nothing costs nothing.</p>"
+        )
+    now = _per_call(outcome.control)
+    after = _per_call(recommended)
+    saving = now - after
+    rates = (
+        f'<p class="note">Measured rates: {_rate(now)} a call now, {_rate(after)} a call '
+        "recommended.</p>"
+    )
+    if saving <= 0:
+        return (
+            "<h2>Monthly projection</h2>\n<p>The recommended configuration does not cost less "
+            f"per call than the control ({_rate(after)} against {_rate(now)}), so there is "
+            "<strong>no saving</strong> to project. It qualified on accuracy and latency "
+            f"alone.</p>\n{rates}"
+        )
+    share = _pct(saving / now) if now else "an unmeasurable share (the control cost nothing)"
+    if monthly_calls is None:
+        # The holdout is scored on every record the search did not take, so the two partitions
+        # together are the whole scorable sample.
+        calls = len(outcome.control.scores) + len(recommended.scores)
+        basis = (
+            f"<p>No monthly call volume was supplied, so this projection treats the "
+            f"{calls:,} scorable records in the sample as one month of this call site's "
+            f"traffic.</p>"
+        )
+        caveat = (
+            '<p class="warn">This figure is an <strong>estimate</strong>. It assumes the '
+            "sample's mix is representative of the month, and that a month's volume matches "
+            "the sample's. Supply the real monthly volume, or an actual bill, to replace it.</p>"
+        )
+    else:
+        calls = monthly_calls
+        basis = (
+            f"<p>Using the <strong>supplied</strong> monthly volume of {calls:,} calls, with "
+            "the per-call rates measured on this run's sample.</p>"
+        )
+        caveat = ""
+    rows = [
+        ("Current monthly cost", _money(now * calls)),
+        ("Recommended monthly cost", _money(after * calls)),
+        ("Monthly saving", f"{_money(saving * calls)} ({share})"),
+    ]
+    body = "\n".join(
+        f'<tr><th>{label}</th><td class="num">{value}</td></tr>' for label, value in rows
+    )
+    return (
+        f"<h2>Monthly projection</h2>\n{basis}\n<table>{body}</table>\n{rates}\n{caveat}"
+    )
+
+
+def _candidate_table(
+    outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None
+) -> str:
+    """Render every run of this search as one row, costed per call."""
+    header = (
+        "<tr><th>Configuration</th><th>Model</th><th class=\"num\">Accuracy</th>"
+        "<th class=\"num\">Records</th><th class=\"num\">Cost per call</th>"
+        "<th class=\"num\">Median latency</th><th>Verdict</th></tr>"
+    )
+    control = outcome.control
+    rows = [
+        f"<tr><td><code>{_esc(control.candidate.candidate_id)}</code> (your unchanged "
+        f"configuration)</td><td><code>{_esc(control.candidate.model)}</code></td>"
+        f'<td class="num">{_pct(control.accuracy)}</td>'
+        f'<td class="num">{len(control.scores)}</td>'
+        f'<td class="num">{_rate(_per_call(control))}</td>'
+        f'<td class="num">{control.latency_p50_ms:,.0f} ms</td>'
+        "<td>sets the floor</td></tr>"
+    ]
+    for label, result in _labelled(outcome):
+        rows.append(
+            f"<tr><td><code>{_esc(label)}</code></td>"
+            f"<td><code>{_esc(result.candidate.model)}</code></td>"
+            f'<td class="num">{_pct(result.accuracy)}</td>'
+            f'<td class="num">{len(result.scores)}</td>'
+            f'<td class="num">{_rate(_per_call(result))}</td>'
+            f'<td class="num">{result.latency_p50_ms:,.0f} ms</td>'
+            f"<td>{_verdict(result, floor_accuracy, ceiling)}</td></tr>"
+        )
+    ceiling_note = (
+        f" A candidate whose median latency exceeded {ceiling:,.0f} ms fails whatever its "
+        "accuracy." if ceiling is not None else ""
+    )
+    return (
+        "<h2>Every configuration this run measured</h2>\n"
+        f"<table>{header}{''.join(rows)}</table>\n"
+        '<p class="note">Cost per call is each run\'s measured total divided by the number of '
+        "records it scored. The control ran on the search partition and the holdout re-score "
+        "on the held-out partition, which hold different numbers of records, so only the "
+        f"per-call column is comparable between rows.{ceiling_note}</p>"
+    )
+
+
+def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[str]) -> str:
+    """Render what the run covered, what it skipped, and what it spent."""
+    holdout = outcome.holdout
+    held = (
+        f"{len(holdout.scores)}"
+        if holdout is not None
+        else "none — no candidate qualified for a holdout re-score"
+    )
+    stopped = (
+        "every candidate was tried"
+        if outcome.stopped_reason == "exhausted"
+        else "the budget stopped the search before every candidate was tried"
+    )
+    rows = [
+        ("Records scored in the search", str(len(outcome.control.scores))),
+        ("Records held out and re-scored", held),
+        ("Records excluded from scoring (errored)", str(errored_records)),
+        ("Candidates replayed", str(len(outcome.searched))),
+        ("Search ended because", stopped),
+        ("Total spend for this run", _money(outcome.spend_usd)),
+    ]
+    body = "\n".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in rows)
+    if dropped:
+        items = "".join(f"<li><code>{_esc(v)}</code></li>" for v in dropped)
+        variants = (
+            "<p>These prompt variants were <strong>dropped as a duplicate</strong> of an "
+            f"earlier variant and never replayed:</p><ul>{items}</ul>"
+            '<p class="note">A variant is dropped when its text is identical to one already '
+            "in the list, which is what a mechanical transform does when it has nothing to "
+            "change. Replaying it would have cost money to measure the same prompt twice.</p>"
+        )
+    else:
+        variants = "<p>No prompt variant was dropped; every one was replayed.</p>"
+    return (
+        "<h2>What this run covered</h2>\n"
+        f"<table>{body}</table>\n"
+        '<p class="note">Errored records are ones whose production call failed in your own '
+        "logs. They were never replayed or scored, so they are not a regression this run "
+        "caused — but they are part of the month's traffic, which is why the count is "
+        "here.</p>\n"
+        f"{variants}"
+    )
+
+
+def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str]) -> str:
+    """Render the comparison rules, leading with the two that can hide a regression."""
+    ignored = sorted(f for f, rule in spec.rules.items() if rule is FieldRule.IGNORE)
+    parts = ["<h2>How outputs were compared</h2>"]
+    if ignored:
+        items = "".join(f"<li><code>{_esc(f)}</code></li>" for f in ignored)
+        parts.append(
+            '<div class="warn"><p>These fields were <strong>never compared</strong>. Any '
+            f"difference in them passed:</p><ul>{items}</ul>"
+            "<p>Read this list. <code>ignore</code> is the one rule that fails toward a false "
+            "pass: an extracted appointment time looks exactly like a regenerated timestamp, "
+            "and only a human who knows the data can tell the two apart.</p></div>"
+        )
+    else:
+        parts.append("<p>No field was set to <code>ignore</code>; every field was compared.</p>")
+    if undeclared:
+        items = "".join(f"<li><code>{_esc(f)}</code></li>" for f in undeclared)
+        parts.append(
+            "<div class=\"warn\"><p>These fields appear in the baseline outputs but the "
+            f"specification does not declare them:</p><ul>{items}</ul>"
+            "<p>An undeclared field falls back to the <code>text</code> rule, so a judge's "
+            "opinion decides whether it matched rather than an exact comparison. A mistyped "
+            "key in the specification looks exactly like this.</p></div>"
+        )
+    else:
+        parts.append(
+            "<p>Every field seen in the baseline outputs is declared in the specification.</p>"
+        )
+    header = '<tr><th>Field</th><th>Rule</th><th class="num">Tolerance</th></tr>'
+    rows = "".join(
+        f"<tr><td><code>{_esc(field)}</code></td>"
+        f"<td>{_esc(spec.rules[field].value)}"
+        f"{' (order significant)' if field in spec.order_significant else ''}</td>"
+        f'<td class="num">{spec.tolerances.get(field, 0.0):g}</td></tr>'
+        for field in sorted(spec.rules)
+    )
+    parts.append(f"<h3>Every declared field</h3>\n<table>{header}{rows}</table>")
+    return "\n".join(parts)
+
+
+def _diff_row(score: RecordScore) -> str:
+    """Render one record that did not reproduce, naming a field only when one was at fault."""
+    if score.failed_fields:
+        fields = ", ".join(f"<code>{_esc(f)}</code>" for f in score.failed_fields)
+        what = f"fields that differed: {fields}"
+    else:
+        what = (
+            "the whole output differed — no single field was at fault, because the structure "
+            "did not match or the judge found the text not equivalent"
+        )
+    return f"<tr><td><code>{_esc(score.record_id)}</code></td><td>{what}</td></tr>"
+
+
+def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None) -> str:
+    """Render a sample of the records each candidate failed to reproduce."""
+    blocks = []
+    for label, result in _labelled(outcome):
+        regressions = _regressions(result)
+        if not regressions:
+            continue
+        shown = regressions[:MAX_SAMPLE_DIFFS]
+        rows = "".join(_diff_row(s) for s in shown)
+        blocks.append(
+            f"<h3><code>{_esc(label)}</code></h3>\n"
+            f"<p>{len(regressions)} of {len(result.scores)} records differed from the "
+            f"baseline (accuracy {_pct(result.accuracy)}, "
+            f"{_verdict(result, floor_accuracy, ceiling)}). Showing the first "
+            f"{len(shown)}.</p>\n"
+            "<table><tr><th>Record</th><th>What differed</th></tr>"
+            f"{rows}</table>"
+        )
+    if not blocks:
+        body = "<p>Every replayed configuration reproduced every record it was scored on.</p>"
+    else:
+        body = "\n".join(blocks)
+    return (
+        "<h2>What differed</h2>\n"
+        "<p>You adjudicate these, not us. We never overrule a flagged difference on your "
+        "behalf, because only you know which differences matter.</p>\n"
+        '<p class="note">tokendiff records which fields differed, never their values, so no '
+        "output text from your traffic appears in this file. Look the record ids up in your "
+        "own logs to see the pairs.</p>\n"
+        f"{body}"
+    )
+
+
+def render(
+    outcome: SearchOutcome,
+    *,
+    monthly_calls: int | None,
+    out: Path,
+    floor: float,
+    spec: FieldSpec,
+    latency_ceiling_ms: float | None = None,
+    undeclared_fields: Sequence[str] = (),
+    dropped_variants: Sequence[str] = (),
+    errored_records: int = 0,
+) -> Path:
+    """Write one run's evidence as a single self-contained HTML file.
+
+    The file has no external reference of any kind — no script src, no stylesheet link, no CDN
+    and no web font — so it renders from a ``file://`` URL on a machine with no network. It is
+    written as UTF-8 and declares it, so non-Latin field names render as themselves.
+
+    Args:
+        outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
+            result while ``outcome.control`` was measured on the **search** partition, so the
+            two are only ever compared per call.
+        monthly_calls: The client's real monthly volume for this call site, or None to
+            extrapolate from the sample and say so.
+        out: Where to write the file.
+        floor: The share of the control's accuracy a candidate had to hold, such as 0.98.
+            Shown beside the control's accuracy, since neither number means anything alone.
+        spec: The comparison rules the run used. Every field ruled ``ignore``, and every field
+            the spec does not declare, is listed where a human will see it.
+        latency_ceiling_ms: The median latency a candidate could not exceed, or None. Used to
+            render the same verdict the search itself reached.
+        undeclared_fields: Fields seen in the baseline outputs that ``spec`` does not declare,
+            and which therefore fell back to a judge's opinion.
+        dropped_variants: Ids of prompt variants dropped as duplicates of an earlier variant,
+            named rather than silently omitted.
+        errored_records: Records whose production call failed and which were never scored.
+
+    Returns:
+        The path written.
+    """
+    floor_accuracy = outcome.control.accuracy * floor
+    body = "\n".join(
+        [
+            "<h1>tokendiff: did this change cost you accuracy?</h1>",
+            _headline(outcome, floor, floor_accuracy),
+            _projection(outcome, monthly_calls),
+            _candidate_table(outcome, floor_accuracy, latency_ceiling_ms),
+            _comparison_rules(spec, undeclared_fields),
+            _run_facts(outcome, errored_records, dropped_variants),
+            _diffs(outcome, floor_accuracy, latency_ceiling_ms),
+        ]
+    )
+    document = (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "<title>tokendiff report</title>\n"
+        f"<style>{_STYLE}</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n"
+    )
+    out.write_text(document, encoding="utf-8")
+    return out

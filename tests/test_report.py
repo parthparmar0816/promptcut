@@ -1,0 +1,222 @@
+"""Tests for the HTML report: per-call arithmetic, honest labels and escaped client text."""
+
+from collections.abc import Sequence
+from html.parser import HTMLParser
+from pathlib import Path
+
+from tokendiff.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
+from tokendiff.report import render
+from tokendiff.search import SearchOutcome
+
+SPEC = FieldSpec({"answer": FieldRule.EXACT, "appointment_ts": FieldRule.IGNORE}, {}, set())
+
+
+def _candidate(name: str) -> Candidate:
+    return Candidate(name, f"openai:{name}", "Prompt {{rid}}", {"temperature": 0.0})
+
+
+def _scores(total: int, differing: int, failed_fields: Sequence[str]) -> list[RecordScore]:
+    return [
+        RecordScore(f"r{i:03d}", i >= differing, [] if i >= differing else list(failed_fields))
+        for i in range(total)
+    ]
+
+
+def _result(
+    name: str,
+    total: int,
+    *,
+    cost_usd: float,
+    differing: int = 0,
+    latency_ms: float = 100.0,
+    failed_fields: Sequence[str] = (),
+) -> CandidateResult:
+    return CandidateResult.from_scores(
+        _candidate(name),
+        _scores(total, differing, failed_fields),
+        cost_usd=cost_usd,
+        latency_p50_ms=latency_ms,
+    )
+
+
+# Control: 70 records at $0.010000 a call, accuracy 0.90. Holdout: 30 records at $0.002000 a
+# call, accuracy 0.90. Comparing totals instead would invent a 91.4% saving from the split.
+CONTROL = _result("control", 70, cost_usd=0.70, differing=7, latency_ms=200.0)
+SEARCHED = _result(
+    "cheap", 70, cost_usd=0.14, differing=7, latency_ms=120.0, failed_fields=["answer"]
+)
+HOLDOUT = _result(
+    "cheap", 30, cost_usd=0.06, differing=3, latency_ms=120.0, failed_fields=["answer"]
+)
+PASSING = SearchOutcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted")
+NOTHING_QUALIFIED = SearchOutcome(CONTROL, [SEARCHED], None, None, 0.84, "exhausted")
+
+
+def _render(
+    tmp_path: Path,
+    outcome: SearchOutcome,
+    *,
+    monthly_calls: int | None = None,
+    floor: float = 0.98,
+    latency_ceiling_ms: float | None = None,
+    spec: FieldSpec = SPEC,
+    undeclared_fields: Sequence[str] = (),
+    dropped_variants: Sequence[str] = (),
+    errored_records: int = 0,
+) -> str:
+    out = tmp_path / "report.html"
+    assert (
+        render(
+            outcome,
+            monthly_calls=monthly_calls,
+            out=out,
+            floor=floor,
+            latency_ceiling_ms=latency_ceiling_ms,
+            spec=spec,
+            undeclared_fields=undeclared_fields,
+            dropped_variants=dropped_variants,
+            errored_records=errored_records,
+        )
+        == out
+    )
+    return out.read_text(encoding="utf-8")
+
+
+def test_report_is_one_self_contained_file_with_no_external_refs(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING)
+    assert "<script src=" not in html and '<link rel="stylesheet"' not in html
+    assert "<script" not in html and "<link" not in html
+    assert "http://" not in html and "https://" not in html
+    assert "@import" not in html and "@font-face" not in html
+
+
+def test_report_states_control_accuracy_and_effective_floor(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, floor=0.98)
+    assert "90.0%" in html  # the control's own accuracy
+    assert "88.2%" in html  # 0.90 x 0.98, the floor a candidate actually had to clear
+
+
+def test_saving_is_computed_per_call_not_from_partition_totals(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING)
+    assert "80.0%" in html  # ($0.010000 - $0.002000) / $0.010000
+    assert "91.4" not in html  # ($0.70 - $0.06) / $0.70, the split ratio in disguise
+    assert "$0.010000" in html and "$0.002000" in html
+
+
+def test_equal_cost_per_call_reports_no_saving(tmp_path: Path) -> None:
+    holdout = _result("cheap", 30, cost_usd=0.30, differing=3, latency_ms=120.0)
+    outcome = SearchOutcome(CONTROL, [SEARCHED], holdout, holdout, 1.14, "exhausted")
+    html = _render(tmp_path, outcome)
+    assert "no saving" in html.lower()
+    assert "57.1" not in html  # ($0.70 - $0.30) / $0.70
+
+
+def test_report_labels_projection_as_an_estimate_when_extrapolated(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, monthly_calls=None)
+    assert "estimate" in html.lower()
+    assert "representative" in html.lower()
+    assert "$0.80" in html  # $0.008000 a call over the 100 sampled records
+
+
+def test_report_uses_supplied_monthly_volume_when_given(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, monthly_calls=100_000)
+    assert "100,000" in html
+    assert "supplied" in html.lower()
+    assert "extrapolat" not in html.lower()
+    assert "$800.00" in html  # $0.008000 a call over the supplied volume
+
+
+def test_report_says_no_candidate_qualified_when_recommended_is_none(tmp_path: Path) -> None:
+    html = _render(tmp_path, NOTHING_QUALIFIED)
+    assert '<p class="big">No candidate qualified.</p>' in html  # stated, not merely implied
+    assert "is not a recommendation" in html
+    assert "80.0%" not in html  # no saving may be claimed from a candidate that did not qualify
+
+
+def test_report_shows_sample_diffs_for_each_regressing_candidate(tmp_path: Path) -> None:
+    html = _render(tmp_path, NOTHING_QUALIFIED)
+    assert "r000" in html and "answer" in html
+    assert "7 of 70" in html  # every differing record counted, five of them shown
+
+
+def test_whole_output_difference_is_not_rendered_as_zero_fields_failed(tmp_path: Path) -> None:
+    searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=[])
+    outcome = SearchOutcome(CONTROL, [searched], None, None, 0.84, "exhausted")
+    html = _render(tmp_path, outcome)
+    assert "whole output differed" in html
+    assert "0 fields" not in html
+
+
+def test_report_lists_every_ignored_field(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING)
+    assert "appointment_ts" in html
+    assert "never compared" in html
+
+
+def test_report_lists_fields_the_spec_does_not_declare(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, undeclared_fields=["invoce_total"])
+    assert "invoce_total" in html
+    assert "judge" in html.lower()
+
+
+def test_report_names_dropped_prompt_variants(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, dropped_variants=["drop_examples"])
+    assert "drop_examples" in html
+    assert "duplicate" in html.lower()
+
+
+def test_report_states_the_errored_record_count(tmp_path: Path) -> None:
+    html = _render(tmp_path, PASSING, errored_records=4)
+    assert "4" in html
+    assert "errored" in html.lower() and "excluded from scoring" in html.lower()
+
+
+def test_candidate_over_the_latency_ceiling_is_marked_failed(tmp_path: Path) -> None:
+    passing = _render(tmp_path, PASSING, latency_ceiling_ms=None)
+    failing = _render(tmp_path, PASSING, latency_ceiling_ms=100.0)
+    assert passing.count(">pass<") > failing.count(">pass<")
+
+
+def test_client_text_is_escaped_rather_than_rendered(tmp_path: Path) -> None:
+    evil = '<script>alert("x")</script>'
+    searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=[evil])
+    outcome = SearchOutcome(CONTROL, [searched], None, None, 0.84, "exhausted")
+    spec = FieldSpec({evil: FieldRule.IGNORE}, {}, set())
+    html = _render(tmp_path, outcome, spec=spec, undeclared_fields=[evil])
+    assert evil not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_non_latin_field_names_render_as_themselves(tmp_path: Path) -> None:
+    spec = FieldSpec({"तारीख": FieldRule.IGNORE, "તારીખ": FieldRule.EXACT}, {}, set())
+    html = _render(tmp_path, PASSING, spec=spec)
+    assert 'charset="utf-8"' in html
+    assert "तारीख" in html and "તારીખ" in html
+    assert "&#" not in html
+
+
+class _TagBalance(HTMLParser):
+    """Collects unclosed and over-closed tags, so a malformed report fails a test, not a reader."""
+
+    VOID = frozenset({"meta", "br", "img", "hr", "input", "link", "source"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append(f"</{tag}> closes {self.stack[-1:] or ['nothing']}")
+        else:
+            self.stack.pop()
+
+
+def test_report_is_well_formed_html(tmp_path: Path) -> None:
+    parser = _TagBalance()
+    parser.feed(_render(tmp_path, PASSING, undeclared_fields=["x"], dropped_variants=["y"]))
+    assert parser.errors == [] and parser.stack == []
