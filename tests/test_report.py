@@ -423,3 +423,16 @@ def test_two_latencies_that_differ_are_not_printed_as_the_same_number(tmp_path: 
     outcome = SearchOutcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.2)
     assert "1,500.4 ms against your ceiling of 1,500.2 ms" in html
+
+
+def test_a_failed_publish_leaves_no_scratch_file_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(self: Path, target: str | Path) -> Path:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    out = tmp_path / "report.html"
+    with pytest.raises(OSError):
+        render(PASSING, monthly_calls=None, out=out, floor=0.98, spec=SPEC)
+    assert list(tmp_path.iterdir()) == []  # neither the report nor the scratch file beside it

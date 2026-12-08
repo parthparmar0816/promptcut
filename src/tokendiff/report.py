@@ -632,6 +632,10 @@ def render(
     a copy forwarded weeks later must show on its own face how old it is, without depending on
     anyone having read the terminal that produced it.
 
+    The document is written beside ``out`` and renamed onto it, so an interrupted write leaves
+    the previous report standing rather than a truncated one, and the scratch file is removed
+    whether or not the publish succeeded.
+
     Args:
         outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
             result while ``outcome.control`` was measured on the **search** partition, so the
@@ -679,9 +683,10 @@ def render(
         "<title>tokendiff report</title>\n"
         f"<style>{_STYLE}</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n"
     )
-    # Published by rename, so an interrupted write cannot leave a partial report at the path
-    # a client opens, and the previous one stands until this one is whole.
     partial = out.with_name(f"{out.name}.partial")
-    partial.write_text(document, encoding="utf-8")
-    partial.replace(out)
+    try:
+        partial.write_text(document, encoding="utf-8")
+        partial.replace(out)
+    finally:
+        partial.unlink(missing_ok=True)
     return out
