@@ -1,7 +1,13 @@
 """Find the cheapest candidate that holds accuracy, and prove it on records it never saw.
 
-Two guards sit between a search result and a recommendation, and both exist because a false
-pass ships a client's regression to production under our name.
+Three guards sit between a search result and a recommendation, and all three exist because a
+false pass ships a client's regression to production under our name.
+
+The control must be able to reproduce itself. A control that scores near zero has measured
+nothing: multiplying it by the floor leaves a floor of near zero, which every candidate clears,
+however bad. That is this tool's worst possible output, maximum confidence over zero
+information, and it is reached by something as ordinary as free text scored with no judge
+configured. Such a run is refused rather than reported.
 
 The floor is relative. The client's logged outputs may come from a pipeline at temperature
 above zero, so replaying their unchanged configuration against its own logs does not score
@@ -29,6 +35,10 @@ from tokendiff.scoring import Judge, compare
 
 HOLDOUT_FRACTION = 0.5
 CONTROL_ID = "control"
+
+
+class ControlTooNoisy(Exception):
+    """Raised when the control reproduced its own logged outputs too rarely to set a floor."""
 
 
 @dataclass
@@ -124,14 +134,18 @@ def search(
     latency_ceiling_ms: float | None,
     seed: int,
     judge: Judge | None = None,
+    min_control_accuracy: float = 0.5,
     runner: Callable[[list[str], Path], str] = _npx,
 ) -> SearchOutcome:
     """Run the control, search the candidates, and re-score the winner on the holdout.
 
-    The control runs first and sets the floor every candidate must clear. Candidates then run
-    in the order given, each in its own working directory, until the budget would not cover
-    another run; a candidate's cost is only known once it has run, so the control's cost is the
-    estimate for the next one, which is a ceiling for any candidate worth recommending. The
+    The control runs first and sets the floor every candidate must clear, and a control that
+    cannot reproduce its own logged outputs is refused outright rather than scored against.
+    Candidates then run in the order given, each in its own working directory, until the budget
+    would not cover another run; a candidate's cost is only known once it has run, so the
+    control's cost is the estimate for the next one, which is a ceiling for any candidate worth
+    recommending. Trial order is the caller's to choose: cost cannot be known before a run, so
+    under budget pressure the order of this list decides which candidates get a turn at all. The
     cheapest passing candidate, by measured cost, is re-scored on the holdout, and only a
     candidate that passes there is recommended. Nothing falls back to the least-bad candidate:
     the closest of a poor set is not a recommendation.
@@ -150,11 +164,16 @@ def search(
         corpus: Records to split into a search partition and a never-searched holdout.
         candidates: Configurations to try. Must not be empty.
         spec: Per-field comparison rules.
-        floor: Share of the control's accuracy a candidate must hold, such as 0.98.
+        floor: Share of the control's accuracy a candidate must hold, such as 0.98. Must
+            be in (0, 1]: 0 passes every candidate and over 1 passes none.
         budget_usd: Spend ceiling for the search loop.
         latency_ceiling_ms: Median latency a candidate may not exceed, or None for no ceiling.
         seed: Split seed; the same corpus and seed always give the same two partitions.
         judge: Optional differential judge for free-text fields.
+        min_control_accuracy: Accuracy the control must reach for its floor to mean
+            anything. Below one half a pipeline fails to reproduce itself more often than
+            it succeeds. Lower it only as a deliberate, recorded choice for a client whose
+            pipeline is genuinely that noisy.
         runner: Executes the promptfoo command, defaulting to the runner module's own so
             the two cannot drift apart; injected so tests never shell out.
 
@@ -164,13 +183,20 @@ def search(
         compare the two per call rather than as totals.
 
     Raises:
-        ValueError: If candidates is empty. "No candidate qualified" for a search that tried
-            nothing is indistinguishable from one that tried and failed.
+        ValueError: If candidates is empty, or floor is outside (0, 1]. "No candidate qualified"
+            for a search that tried nothing is indistinguishable from one that tried and failed.
         CorpusTooSmall: If either partition would hold too few records to be evidence.
+        ControlTooNoisy: If the control's accuracy is below min_control_accuracy. No outcome is
+            returned: a floor derived from such a control would pass anything.
         PromptfooError: If any run fails, aborting the whole search.
     """
     if not candidates:
         raise ValueError("no candidates to search; refusing to report that none qualified")
+    if not 0 < floor <= 1:
+        raise ValueError(
+            f"floor must be a share of the control's accuracy in (0, 1], got {floor}; "
+            "0 would pass every candidate and more than 1 would pass none"
+        )
     search_records, holdout_records = corpus.split(HOLDOUT_FRACTION, seed)
     control_candidate = Candidate(
         CONTROL_ID, call_def.model, call_def.prompt_template, call_def.params
@@ -183,6 +209,15 @@ def search(
             return _score_run(candidate, records, spec, judge, root / name, runner)
 
         control = _run(control_candidate, search_records, CONTROL_ID)
+        if control.accuracy < min_control_accuracy:
+            raise ControlTooNoisy(
+                f"the unchanged pipeline reproduced only {control.accuracy:.2f} of its own "
+                f"logged outputs, below the minimum {min_control_accuracy:.2f}, so a floor "
+                "relative to it cannot tell a good candidate from a coin flip. Either the "
+                "pipeline is highly nondeterministic, or scoring is not configured for this "
+                "data - free text scored with no judge configured is the common case, and "
+                "marks every record a regression."
+            )
         floor_accuracy = control.accuracy * floor
         spend = control.cost_usd
         searched: list[CandidateResult] = []

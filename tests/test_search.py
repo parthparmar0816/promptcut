@@ -12,7 +12,7 @@ import yaml
 from tokendiff.corpus import Corpus
 from tokendiff.models import CallDefinition, Candidate, FieldRule, FieldSpec, Record
 from tokendiff.runner import PromptfooError
-from tokendiff.search import HOLDOUT_FRACTION, SearchOutcome, search
+from tokendiff.search import HOLDOUT_FRACTION, ControlTooNoisy, SearchOutcome, search
 
 SEED = 7
 BASELINE = '{"answer": "A"}'
@@ -96,7 +96,12 @@ def _search(
     latency_ceiling_ms: float | None = None,
     judge: YesJudge | None = None,
     spec: FieldSpec = SPEC,
+    min_control_accuracy: float | None = None,
 ) -> SearchOutcome:
+    # Omitted rather than defaulted here, so the tests exercise search's own minimum.
+    extra: dict[str, Any] = {}
+    if min_control_accuracy is not None:
+        extra["min_control_accuracy"] = min_control_accuracy
     return search(
         call_def=CALL_DEF,
         corpus=corpus,
@@ -108,6 +113,7 @@ def _search(
         seed=SEED,
         judge=judge,
         runner=fake,
+        **extra,
     )
 
 
@@ -279,3 +285,62 @@ def test_judge_is_passed_through_to_scoring(tmp_path: Path) -> None:
     assert judge.calls > 0
     assert outcome.control.accuracy == pytest.approx(1.0)
     assert outcome.recommended is not None
+
+
+def test_control_that_cannot_reproduce_its_own_logs_is_refused(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    # Free text ruled TEXT with no judge configured: every record scores as a regression.
+    text_spec = FieldSpec({"answer": FieldRule.TEXT}, {}, set())
+    fake = Fake({CONTROL_MODEL: Plan(0.0), "openai:a": Plan(0.0)}, _holdout_ids(corpus))
+    with pytest.raises(ControlTooNoisy) as excinfo:
+        _search(corpus, fake, [_candidate("a")], spec=text_spec)
+    message = str(excinfo.value)
+    assert "0.00" in message
+    assert "judge" in message and "nondeterministic" in message
+    # Refused on the control alone; no candidate was paid for.
+    assert [model for model, _, _ in fake.runs] == [CONTROL_MODEL]
+
+
+def test_control_below_the_minimum_is_refused_before_any_candidate_runs(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    fake = Fake({CONTROL_MODEL: Plan(0.49), "openai:a": Plan(1.0)}, _holdout_ids(corpus))
+    with pytest.raises(ControlTooNoisy):
+        _search(corpus, fake, [_candidate("a")])
+    assert len(fake.runs) == 1
+
+
+def test_noisy_but_usable_control_still_searches(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    plans = {CONTROL_MODEL: Plan(0.60), "openai:a": Plan(0.58)}
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], floor=0.95)
+    assert outcome.control.accuracy == pytest.approx(0.60)
+    assert outcome.recommended is not None
+    assert outcome.recommended.accuracy == pytest.approx(0.58)
+
+
+def test_minimum_control_accuracy_is_configurable_downward(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    plans = {CONTROL_MODEL: Plan(0.30), "openai:a": Plan(0.30)}
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], min_control_accuracy=0.25)
+    assert outcome.recommended is not None
+
+
+@pytest.mark.parametrize("floor", [0.0, -0.5, 1.01, 98.0])
+def test_floor_outside_zero_to_one_is_refused(tmp_path: Path, floor: float) -> None:
+    corpus = _corpus(tmp_path)
+    fake = Fake({CONTROL_MODEL: Plan(1.0), "openai:a": Plan(1.0)}, _holdout_ids(corpus))
+    with pytest.raises(ValueError):
+        _search(corpus, fake, [_candidate("a")], floor=floor)
+    # Refused before anything was spent at all, control included.
+    assert fake.runs == []
+
+
+def test_floor_of_one_demands_the_control_accuracy_exactly(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    plans = {CONTROL_MODEL: Plan(0.90), "openai:a": Plan(0.89), "openai:b": Plan(0.90)}
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a"), _candidate("b")], floor=1.0)
+    assert outcome.recommended is not None
+    assert outcome.recommended.candidate.candidate_id == "b"
