@@ -1,0 +1,36 @@
+"""Mechanical prompt variants: deterministic text transforms, never an LLM rewrite."""
+
+import re
+
+
+def _collapse_whitespace(template: str) -> str:
+    template = re.sub(r"[ \t]+$", "", template, flags=re.MULTILINE)
+    return re.sub(r"\n{3,}", "\n\n", template)
+
+
+def _drop_examples(template: str) -> str:
+    paragraphs = re.split(r"\n[ \t]*\n", template)
+    kept = [p for p in paragraphs if not p.lstrip().lower().startswith("example")]
+    return "\n\n".join(kept)
+
+
+def variants(template: str, extra: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """Build the prompt variants to try for a template.
+
+    The transforms are deliberately mechanical so a human can see exactly what changed and no
+    client prompt is sent through another model to be rewritten.
+
+    Args:
+        template: The prompt exactly as the client wrote it.
+        extra: Client-supplied variants as a mapping of variant id to prompt text.
+
+    Returns:
+        ``(variant_id, prompt)`` pairs: ``identity`` (the unmodified template) always first,
+        then ``collapse_whitespace`` and ``drop_examples``, then the ``extra`` variants.
+    """
+    built = [
+        ("identity", template),
+        ("collapse_whitespace", _collapse_whitespace(template)),
+        ("drop_examples", _drop_examples(template)),
+    ]
+    return built + list((extra or {}).items())
