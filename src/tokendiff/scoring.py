@@ -19,8 +19,9 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 _JUDGE_INSTRUCTION = (
     "You are given two outputs of the same task. Decide one thing only: whether they are "
     "equivalent, meaning they carry the same information and would lead a reader to the same "
-    "decision. Never judge which output you prefer, which is written well, or which is right; "
-    'you are not told which output came first. Answer with one word, "yes" or "no", alone.'
+    "decision. Never rank them and never say which one you would choose: neither is a reference "
+    "answer, and swapping the two must not change your answer. Reply with one word, "
+    '"yes" or "no", alone.'
 )
 _JUDGE_TIMEOUT_SECONDS = 60.0
 
@@ -266,10 +267,13 @@ def _urllib_post(url: str, headers: dict[str, str], body: bytes) -> str:
 class LlmJudge:
     """A judge backed by one chat-completion call, asked only whether two outputs are equivalent.
 
-    The model is never asked which output is better, and is not told which one is the baseline,
-    so it cannot grade one against the other. Any reply that is not a bare affirmative, and any
-    failure to get a reply at all, reads as not equivalent: an unanswered question is not
-    evidence of equivalence, and there is no retry that could turn one into the other.
+    The model is never asked which output is better, and neither output is marked as the
+    reference, so there is no side for it to grade the other against. The baseline is always
+    sent first, so the prompt tells the model that the order carries no meaning rather than
+    shuffling the two, which would make a run unreproducible. Any reply that is not a bare
+    affirmative, and any failure to get a reply at all, reads as not equivalent: an unanswered
+    question is not evidence of equivalence, and there is no retry that could turn one into the
+    other.
     """
 
     def __init__(

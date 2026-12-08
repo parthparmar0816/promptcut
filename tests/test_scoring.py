@@ -302,11 +302,15 @@ def _judge(post: FakePost) -> LlmJudge:
     return LlmJudge(model="m", api_key="k", post=post)
 
 
-def test_judge_asks_only_for_equivalence_not_quality() -> None:
+PREFERENCE_WORDS = ("better", "best", "worse", "quality", "prefer", "improve", "correct", "right")
+
+
+def test_judge_asks_only_for_equivalence_never_which_output_is_preferred() -> None:
     post = FakePost()
     _judge(post).equivalent("a", "b")
     body = post.last_body.lower()
-    assert "equivalent" in body and "better" not in body and "quality" not in body
+    assert "equivalent" in body
+    assert [word for word in PREFERENCE_WORDS if word in body] == []
 
 
 def test_judge_yes_means_equivalent() -> None:
