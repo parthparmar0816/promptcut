@@ -10,6 +10,7 @@ import pytest
 from tokendiff.candidates import NoModelsConfigured, build_candidates
 from tokendiff.models import CallDefinition
 
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 CALL_DEF = CallDefinition("p", "big-model", {"temperature": 0.7, "max_tokens": 100})
 VARIANTS = [("identity", "p"), ("short", "q")]
 
@@ -88,7 +89,7 @@ def test_candidate_id_is_stable_across_processes_with_different_hash_seeds() -> 
             capture_output=True,
             text=True,
             check=True,
-            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(Path("src").resolve())},
+            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(SRC_DIR)},
         ).stdout
         for seed in ("0", "1", "12345")
     }
