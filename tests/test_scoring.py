@@ -139,10 +139,40 @@ def test_identical_non_json_outputs_need_no_judge() -> None:
     assert score.equivalent is True and judge.calls == []
 
 
-def test_json_array_output_is_compared_whole() -> None:
+def test_json_array_output_must_be_canonically_identical() -> None:
     spec = FieldSpec({}, {}, set())
     assert compare("[1, 2]", "[1, 2]", spec).equivalent is True
     assert compare("[1, 2]", "[2, 1]", spec).equivalent is False
+
+
+def test_json_array_output_is_never_decided_by_the_judge() -> None:
+    spec = FieldSpec({"qty": FieldRule.NUMERIC}, {"qty": 0.01}, set())
+    judge = FakeJudge(returns=True)
+    changed = compare('[{"item":"A","qty":2}]', '[{"item":"A","qty":3}]', spec, judge)
+    reordered = compare('[{"item":"A"},{"item":"B"}]', '[{"item":"B"},{"item":"A"}]', spec, judge)
+    assert changed.equivalent is False and reordered.equivalent is False
+    assert judge.calls == []
+
+
+def test_identical_json_arrays_pass_without_a_judge_call() -> None:
+    judge = FakeJudge(returns=False)
+    same = '[{"item":"A","qty":2}]'
+    score = compare(same, same, FieldSpec({}, {}, set()), judge)
+    assert score.equivalent is True and judge.calls == []
+
+
+def test_json_scalar_output_is_never_decided_by_the_judge() -> None:
+    spec = FieldSpec({}, {}, set())
+    judge = FakeJudge(returns=True)
+    assert compare('"hello there"', '"hi there"', spec, judge).equivalent is False
+    assert compare("42", "43", spec, judge).equivalent is False
+    assert judge.calls == []
+
+
+def test_json_array_against_json_object_is_a_regression() -> None:
+    judge = FakeJudge(returns=True)
+    score = compare('[{"a":1}]', '{"a":1}', FieldSpec({}, {}, set()), judge)
+    assert score.equivalent is False and judge.calls == []
 
 
 def test_devanagari_values_compare_byte_identical() -> None:

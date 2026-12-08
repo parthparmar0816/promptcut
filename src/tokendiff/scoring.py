@@ -24,6 +24,9 @@ _JUDGE_INSTRUCTION = (
 )
 _JUDGE_TIMEOUT_SECONDS = 60.0
 
+UNPARSEABLE = object()
+"""Marks an output that is not valid JSON, which is not the same as JSON that is not an object."""
+
 
 class Judge(Protocol):
     """Decides whether two outputs say the same thing."""
@@ -133,20 +136,39 @@ def _field_equivalent(
     return False
 
 
-def _parse_object(output: str) -> dict[str, Any] | None:
-    """Parse an output as a JSON object.
+def _parse(output: str) -> Any:
+    """Parse an output as JSON.
 
     Args:
         output: A raw model output.
 
     Returns:
-        The parsed object, or None if the output is not valid JSON or is not an object.
+        The parsed value, or UNPARSEABLE if the output is not valid JSON at all. Valid JSON that
+        is not an object is returned as itself, since that is a different thing from not parsing
+        and the two must not share a code path.
     """
     try:
-        parsed = json.loads(output)
+        return json.loads(output)
     except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+        return UNPARSEABLE
+
+
+def _identical_json(baseline: Any, candidate: Any) -> bool:
+    """Compare two parsed JSON values that carry no field names, such as arrays or scalars.
+
+    No field rule, tolerance or order declaration can key on a value that has no field name, so
+    nothing weaker than an identical rendering can be called equivalent, and no judge is asked.
+
+    Args:
+        baseline: The parsed baseline value.
+        candidate: The parsed candidate value.
+
+    Returns:
+        True only if both values render identically, False if either holds NaN or Infinity.
+    """
+    if not _comparable(baseline) or not _comparable(candidate):
+        return False
+    return _canonical(baseline) == _canonical(candidate)
 
 
 def _whole_output_equivalent(baseline: str, candidate: str, judge: Judge | None) -> bool:
@@ -179,11 +201,14 @@ def compare(
     When both sides are JSON objects they are compared field by field over the union of their
     keys, so a dropped field and an invented field are both regressions; presence is checked
     before the rule, so even a field ruled IGNORE must be present on both sides. When neither
-    side is a JSON object the pipeline is free text, and the whole outputs are compared:
+    side parses as JSON the pipeline is free text, and the whole outputs are compared:
     byte-identical passes, else the judge decides, else the record is a regression. When exactly
-    one side is a JSON object the structural contract has changed, which is a regression on its
-    own terms and is never put to the judge. Values are never normalized for case, whitespace or
-    Unicode form.
+    one side parses, the structural contract has changed, which is a regression on its own terms
+    and is never put to the judge. JSON that parses but is not an object, such as a top-level
+    array of line items, must render identically to pass: it carries no field name for a rule,
+    tolerance or order declaration to key on, and it too is never put to the judge, so a pipeline
+    that needs those rules should emit a JSON object rather than a bare array. Values are never
+    normalized for case, whitespace or Unicode form.
 
     Args:
         baseline: The output the client's current pipeline produced.
@@ -196,13 +221,16 @@ def compare(
         A score naming every field that failed, whose equivalent is True only when every
         comparison was conclusive and passed.
     """
-    parsed_baseline = _parse_object(baseline)
-    parsed_candidate = _parse_object(candidate)
-    if parsed_baseline is None and parsed_candidate is None:
+    parsed_baseline = _parse(baseline)
+    parsed_candidate = _parse(candidate)
+    if parsed_baseline is UNPARSEABLE and parsed_candidate is UNPARSEABLE:
         return RecordScore(record_id, _whole_output_equivalent(baseline, candidate, judge), [])
-    if parsed_baseline is None or parsed_candidate is None:
+    if parsed_baseline is UNPARSEABLE or parsed_candidate is UNPARSEABLE:
         # One side structured and the other not is a broken contract, and no judge can rescue it.
         return RecordScore(record_id, False, [])
+    if not isinstance(parsed_baseline, dict) or not isinstance(parsed_candidate, dict):
+        # JSON that is not an object has no field name for a rule or tolerance to key on.
+        return RecordScore(record_id, _identical_json(parsed_baseline, parsed_candidate), [])
     failed = [
         field
         for field in sorted(parsed_baseline.keys() | parsed_candidate.keys())
