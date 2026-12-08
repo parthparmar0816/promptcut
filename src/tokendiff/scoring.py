@@ -219,7 +219,10 @@ def compare(
 
     Returns:
         A score naming every field that failed, whose equivalent is True only when every
-        comparison was conclusive and passed.
+        comparison was conclusive and passed. Read equivalent, never len(failed_fields), to
+        decide whether a record regressed: a record that failed as a whole rather than at a
+        named field — a structural mismatch, or free text the judge called not equivalent —
+        carries an empty failed_fields, because no field was at fault.
     """
     parsed_baseline = _parse(baseline)
     parsed_candidate = _parse(candidate)
