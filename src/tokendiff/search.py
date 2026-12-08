@@ -1,0 +1,205 @@
+"""Find the cheapest candidate that holds accuracy, and prove it on records it never saw.
+
+Two guards sit between a search result and a recommendation, and both exist because a false
+pass ships a client's regression to production under our name.
+
+The floor is relative. The client's logged outputs may come from a pipeline at temperature
+above zero, so replaying their unchanged configuration against its own logs does not score
+100%. That gap is sampling noise, not regression, so every run starts with a control: the
+unchanged call definition replayed on the search partition. The floor a candidate must clear
+is ``control.accuracy * floor``, never an absolute number.
+
+The winner is re-scored on a holdout. Scoring many candidates against one record set and
+reporting the best is a winner's curse: the top scorer is partly lucky, and luck looks exactly
+like quality. The cheapest passing candidate is therefore replayed on a partition the search
+never touched, and that holdout score is the one reported. A candidate that wins the search and
+fails the holdout is reported as a failure, not as a recommendation.
+"""
+
+import statistics
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from tokendiff.corpus import Corpus
+from tokendiff.models import CallDefinition, Candidate, CandidateResult, FieldSpec, Record
+from tokendiff.runner import _npx, run_candidate
+from tokendiff.scoring import Judge, compare
+
+HOLDOUT_FRACTION = 0.5
+CONTROL_ID = "control"
+
+
+@dataclass
+class SearchOutcome:
+    """Everything one search measured, and what it is willing to recommend.
+
+    Attributes:
+        control: The unchanged call definition replayed on the search partition.
+        searched: One result per candidate actually run, in the order they were run.
+        recommended: The holdout result of the cheapest passing candidate, or None when no
+            candidate passed the search or the winner failed the holdout. It is never a
+            search-partition result, so reading its accuracy cannot report a winner's curse.
+        holdout: The winner's holdout re-score, present whether or not it passed, and None
+            when no candidate passed the search and nothing was re-scored.
+        spend_usd: Everything the run spent: control, candidates and the holdout re-score.
+        stopped_reason: "budget" if the search stopped before trying every candidate,
+            "exhausted" if it tried them all.
+    """
+
+    control: CandidateResult
+    searched: list[CandidateResult]
+    recommended: CandidateResult | None
+    holdout: CandidateResult | None
+    spend_usd: float
+    stopped_reason: str
+
+
+def _score_run(
+    candidate: Candidate,
+    records: list[Record],
+    spec: FieldSpec,
+    judge: Judge | None,
+    workdir: Path,
+    runner: Callable[[list[str], Path], str],
+) -> CandidateResult:
+    """Replay one candidate over records and aggregate the per-record scores.
+
+    Args:
+        candidate: The configuration to replay.
+        records: The records to replay it over.
+        spec: Per-field comparison rules.
+        judge: Optional differential judge for free-text fields.
+        workdir: Directory for this run's promptfoo config and results, its own and no other's.
+        runner: Executes the promptfoo command; injected so tests never shell out.
+
+    Returns:
+        The candidate's accuracy over these records, with summed cost and median latency.
+
+    Raises:
+        PromptfooError: From the runner, uncaught on purpose. A transport failure that read as
+            a low score would be a regression report with no run behind it.
+    """
+    calls = run_candidate(candidate, records, workdir=workdir, runner=runner)
+    baselines = {r.record_id: r.baseline_output for r in records}
+    scores = [
+        compare(baselines[c.record_id], c.output, spec, judge, record_id=c.record_id)
+        for c in calls
+    ]
+    return CandidateResult.from_scores(
+        candidate,
+        scores,
+        cost_usd=sum(c.cost_usd for c in calls),
+        latency_p50_ms=statistics.median(c.latency_ms for c in calls),
+    )
+
+
+def _passes(
+    result: CandidateResult, floor_accuracy: float, latency_ceiling_ms: float | None
+) -> bool:
+    """Report whether a result clears the control-relative floor and the latency ceiling.
+
+    Args:
+        result: The result to test.
+        floor_accuracy: The already-multiplied floor, ``control.accuracy * floor``.
+        latency_ceiling_ms: Median latency a candidate may not exceed, or None for no ceiling.
+
+    Returns:
+        True only if accuracy is at or above the floor and latency is at or under the ceiling.
+    """
+    if result.accuracy < floor_accuracy:
+        return False
+    return latency_ceiling_ms is None or result.latency_p50_ms <= latency_ceiling_ms
+
+
+def search(
+    *,
+    call_def: CallDefinition,
+    corpus: Corpus,
+    candidates: list[Candidate],
+    spec: FieldSpec,
+    floor: float,
+    budget_usd: float,
+    latency_ceiling_ms: float | None,
+    seed: int,
+    judge: Judge | None = None,
+    runner: Callable[[list[str], Path], str] = _npx,
+) -> SearchOutcome:
+    """Run the control, search the candidates, and re-score the winner on the holdout.
+
+    The control runs first and sets the floor every candidate must clear. Candidates then run
+    in the order given, each in its own working directory, until the budget would not cover
+    another run; a candidate's cost is only known once it has run, so the control's cost is the
+    estimate for the next one, which is a ceiling for any candidate worth recommending. The
+    cheapest passing candidate, by measured cost, is re-scored on the holdout, and only a
+    candidate that passes there is recommended. Nothing falls back to the least-bad candidate:
+    the closest of a poor set is not a recommendation.
+
+    The holdout re-score is not charged against the budget and never skipped for it. Without it
+    there is no honest number to report, and a run that spent its budget and reported a
+    search-partition score would be the winner's curse the holdout exists to catch.
+
+    A holdout score is only meaningful for one fixed corpus. Splitting a grown corpus with the
+    same seed reshuffles every record, so a record from a previously reported holdout can land
+    in the next run's search partition: holdout scores are not comparable across corpus
+    versions, and two runs may only be compared when the corpus did not change between them.
+
+    Args:
+        call_def: The client's current, unchanged configuration; the control replays it.
+        corpus: Records to split into a search partition and a never-searched holdout.
+        candidates: Configurations to try. Must not be empty.
+        spec: Per-field comparison rules.
+        floor: Share of the control's accuracy a candidate must hold, such as 0.98.
+        budget_usd: Spend ceiling for the search loop.
+        latency_ceiling_ms: Median latency a candidate may not exceed, or None for no ceiling.
+        seed: Split seed; the same corpus and seed always give the same two partitions.
+        judge: Optional differential judge for free-text fields.
+        runner: Executes the promptfoo command, defaulting to the runner module's own so
+            the two cannot drift apart; injected so tests never shell out.
+
+    Returns:
+        The control, every candidate run, the holdout verdict and the total spend. The control's
+        cost is measured on the search partition and a recommendation's on the holdout, so
+        compare the two per call rather than as totals.
+
+    Raises:
+        ValueError: If candidates is empty. "No candidate qualified" for a search that tried
+            nothing is indistinguishable from one that tried and failed.
+        CorpusTooSmall: If either partition would hold too few records to be evidence.
+        PromptfooError: If any run fails, aborting the whole search.
+    """
+    if not candidates:
+        raise ValueError("no candidates to search; refusing to report that none qualified")
+    search_records, holdout_records = corpus.split(HOLDOUT_FRACTION, seed)
+    control_candidate = Candidate(
+        CONTROL_ID, call_def.model, call_def.prompt_template, call_def.params
+    )
+    with tempfile.TemporaryDirectory(prefix="tokendiff-search-") as tmp:
+        root = Path(tmp)
+
+        def _run(candidate: Candidate, records: list[Record], name: str) -> CandidateResult:
+            """Replay one candidate in a working directory shared with no other run."""
+            return _score_run(candidate, records, spec, judge, root / name, runner)
+
+        control = _run(control_candidate, search_records, CONTROL_ID)
+        floor_accuracy = control.accuracy * floor
+        spend = control.cost_usd
+        searched: list[CandidateResult] = []
+        stopped_reason = "exhausted"
+        for index, candidate in enumerate(candidates):
+            if spend + control.cost_usd > budget_usd:
+                stopped_reason = "budget"
+                break
+            result = _run(candidate, search_records, f"candidate-{index}")
+            spend += result.cost_usd
+            searched.append(result)
+        passing = [r for r in searched if _passes(r, floor_accuracy, latency_ceiling_ms)]
+        if not passing:
+            return SearchOutcome(control, searched, None, None, spend, stopped_reason)
+        # Ties go to the first in candidate order, so equal costs resolve the same every run.
+        winner = min(passing, key=lambda r: r.cost_usd)
+        holdout = _run(winner.candidate, holdout_records, "holdout")
+        spend += holdout.cost_usd
+        recommended = holdout if _passes(holdout, floor_accuracy, latency_ceiling_ms) else None
+        return SearchOutcome(control, searched, recommended, holdout, spend, stopped_reason)
