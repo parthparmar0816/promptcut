@@ -103,3 +103,37 @@ def test_load_call_definition_reads_json_and_keeps_non_ascii(tmp_path: Path) -> 
 def test_call_definition_missing_prompt_raises(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="prompt"):
         load_call_definition(write_yaml(tmp_path, model="m", params={}))
+
+
+@pytest.mark.parametrize(
+    ("content", "found"),
+    [('{"a": 1}', "dict"), ('"text"', "str"), ("[1, 2]", "int"), ('[{"a": 1}, "x"]', "str")],
+)
+def test_load_json_rejects_non_array_of_objects_naming_what_was_found(
+    tmp_path: Path, content: str, found: str
+) -> None:
+    path = tmp_path / "log.json"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match=found):
+        load(path)
+
+
+@pytest.mark.parametrize("value", ["false", "FALSE", " 0 ", "No", ""])
+def test_csv_falsey_error_strings_are_not_errored(tmp_path: Path, value: str) -> None:
+    path = tmp_path / "log.csv"
+    path.write_text(f"doc,out,err\nx,y,{value}\n", encoding="utf-8")
+    m = Mapping(inputs=["doc"], baseline_output="out", error_field="err")
+    assert normalize(load(path), m)[0].errored is False
+
+
+def test_csv_real_error_string_is_errored(tmp_path: Path) -> None:
+    path = tmp_path / "log.csv"
+    path.write_text("doc,out,err\nx,y,timeout\n", encoding="utf-8")
+    m = Mapping(inputs=["doc"], baseline_output="out", error_field="err")
+    assert normalize(load(path), m)[0].errored is True
+
+
+def test_json_boolean_error_values_follow_python_truthiness() -> None:
+    rows = [{"doc": "x", "out": "y", "err": False}, {"doc": "x", "out": "y", "err": True}]
+    m = Mapping(inputs=["doc"], baseline_output="out", error_field="err")
+    assert [r.errored for r in normalize(rows, m)] == [False, True]

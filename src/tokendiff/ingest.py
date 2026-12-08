@@ -14,6 +14,16 @@ from pydantic import BaseModel, Field
 
 from tokendiff.models import CallDefinition, Record
 
+_FALSEY_STRINGS = frozenset({"false", "0", "no"})
+
+
+def _is_errored(value: Any) -> bool:
+    """Interpret an error-column value, treating CSV strings like "false" as not errored."""
+    if isinstance(value, str):
+        text = value.strip().lower()
+        return bool(text) and text not in _FALSEY_STRINGS
+    return bool(value)
+
 
 class AmbiguousSchema(Exception):
     """Raised when rows are normalized without an explicit column mapping.
@@ -59,7 +69,7 @@ def load(path: Path) -> list[dict[str, Any]]:
         One dict per row. CSV values are always strings.
 
     Raises:
-        ValueError: If the suffix is not supported.
+        ValueError: If the suffix is not supported, or a `.json` file is not an array of objects.
     """
     suffix = path.suffix.lower()
     with path.open(encoding="utf-8", newline="") as f:
@@ -68,8 +78,18 @@ def load(path: Path) -> list[dict[str, Any]]:
         if suffix == ".csv":
             return list(csv.DictReader(f))
         if suffix == ".json":
-            rows: list[dict[str, Any]] = json.load(f)
-            return rows
+            data = json.load(f)
+            if not isinstance(data, list):
+                raise ValueError(
+                    f"{path.name}: expected a JSON array of objects, found {type(data).__name__}"
+                )
+            for item in data:
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        f"{path.name}: expected every array item to be an object, "
+                        f"found {type(item).__name__}"
+                    )
+            return data
     raise ValueError(f"unsupported log format {suffix!r}; expected .jsonl, .csv or .json")
 
 
@@ -97,7 +117,7 @@ def normalize(rows: list[dict[str, Any]], mapping: Mapping | None) -> list[Recor
             record_id=str(row[mapping.record_id]) if mapping.record_id else str(i),
             inputs={col: row[col] for col in mapping.inputs},
             baseline_output=row[mapping.baseline_output],
-            errored=bool(mapping.error_field and row[mapping.error_field]),
+            errored=mapping.error_field is not None and _is_errored(row[mapping.error_field]),
         )
         for i, row in enumerate(rows)
     ]
