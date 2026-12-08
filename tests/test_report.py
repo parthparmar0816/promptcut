@@ -394,3 +394,24 @@ def test_a_budget_stop_before_the_first_candidate_claims_no_measurement(
     # The outcome of a measurement that never happened, and a table row that does not exist.
     assert "No configuration held the accuracy floor during the search" not in html
     assert "the closest candidate in the table below" not in html
+
+
+def test_a_mixed_failure_does_not_blame_accuracy_for_the_whole_field(tmp_path: Path) -> None:
+    missed_floor = _result("c1", 70, cost_usd=0.14, differing=21, latency_ms=120.0)
+    too_slow = _result("c2", 70, cost_usd=0.14, differing=4, latency_ms=1900.0)
+    outcome = SearchOutcome(CONTROL, [missed_floor, too_slow], None, None, 0.84, "exhausted")
+    html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
+    assert "No configuration cleared both gates during the search" in html
+    # c2 did hold the floor, so neither blanket sentence is true of this run.
+    assert "No configuration held the accuracy floor during the search" not in html
+    assert "Every configuration tried held the accuracy floor" not in html
+
+
+def test_a_holdout_failing_both_gates_claims_neither_as_the_cause(tmp_path: Path) -> None:
+    both = _result("c4", 30, cost_usd=0.06, differing=15, latency_ms=1900.0)
+    outcome = SearchOutcome(CONTROL, [SEARCHED], None, both, 0.90, "exhausted")
+    html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
+    assert "did not qualify on held-out records" in html
+    assert "50.0% accuracy at 1,900 ms median latency" in html
+    assert "winner's curse" not in html
+    assert "Accuracy is not the problem here" not in html
