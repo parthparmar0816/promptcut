@@ -45,20 +45,24 @@ class _Config(BaseModel):
     """Per-client run configuration, read from a YAML or JSON file.
 
     Unknown keys are refused rather than ignored, so a mistyped key is a loud failure instead
-    of a silently defaulted run.
+    of a silently defaulted run, and the numbers that decide whether a candidate passes are
+    bounded rather than trusted.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     models: list[str] = Field(default_factory=list)
-    floor: float = 0.98
-    budget_usd: float = 10.0
+    # A config file can hold anything, NaN included, and these bounds are what stop it: a
+    # floor at or below 0 passes every candidate, and NaN fails every comparison, so both
+    # would report a false pass rather than a loud refusal.
+    floor: float = Field(default=0.98, gt=0, le=1)
+    budget_usd: float = Field(default=10.0, ge=0)
     seed: int = 0
     latency_ceiling_ms: float | None = None
     param_grid: dict[str, list[Any]] = Field(default_factory=dict)
     prompt_variants: dict[str, str] = Field(default_factory=dict)
     mapping: Mapping | None = None
-    monthly_calls: int | None = None
+    monthly_calls: int | None = Field(default=None, gt=0)
     field_rules: dict[str, FieldRule] | None = None
     tolerances: dict[str, float] = Field(default_factory=dict)
     order_significant: list[str] = Field(default_factory=list)

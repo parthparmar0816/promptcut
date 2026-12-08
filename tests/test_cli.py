@@ -248,3 +248,28 @@ def test_cli_says_the_spec_was_inferred_when_the_config_declares_no_rules(
     code, out = _run_cli(tmp_path, Fake(COSTS))
     assert code == 0
     assert "inferred from your baseline outputs" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("floor", [0, -0.5, 1.5, float("nan"), float("inf")])
+def test_cli_rejects_a_floor_that_would_make_the_verdict_meaningless(
+    tmp_path: Path, floor: float
+) -> None:
+    # search guards floor too, before any spend; the config bound only fails earlier and names
+    # the config field. This pins the behaviour, not which of the two layers delivers it.
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake, floor=floor)
+    assert code == 1 and not out.exists()
+    assert fake.models == []  # refused before the control was paid for
+
+
+@pytest.mark.parametrize("volume", [0, -100])
+def test_cli_rejects_a_monthly_volume_that_cannot_be_a_volume(
+    tmp_path: Path, volume: int
+) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS), monthly_calls=volume)
+    assert code == 1 and not out.exists()
+
+
+def test_cli_rejects_a_negative_budget(tmp_path: Path) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS), budget_usd=-1.0)
+    assert code == 1 and not out.exists()
