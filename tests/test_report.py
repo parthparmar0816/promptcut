@@ -415,3 +415,11 @@ def test_a_holdout_failing_both_gates_claims_neither_as_the_cause(tmp_path: Path
     assert "50.0% accuracy at 1,900 ms median latency" in html
     assert "winner's curse" not in html
     assert "Accuracy is not the problem here" not in html
+
+
+def test_two_latencies_that_differ_are_not_printed_as_the_same_number(tmp_path: Path) -> None:
+    # Rounded to whole milliseconds both read "1,500 ms", an equation that does not reconcile.
+    slow = _result("c4", 30, cost_usd=0.06, differing=2, latency_ms=1500.4)
+    outcome = SearchOutcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
+    html = _render(tmp_path, outcome, latency_ceiling_ms=1500.2)
+    assert "1,500.4 ms against your ceiling of 1,500.2 ms" in html

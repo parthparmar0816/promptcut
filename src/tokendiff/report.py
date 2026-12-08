@@ -183,13 +183,13 @@ def _why_none_passed(
     if ceiling is not None and gates == {"latency"}:
         return (
             "Every configuration tried held the accuracy floor, and each was excluded only for "
-            f"exceeding the latency ceiling of {ceiling:,.0f} ms. Accuracy is not the problem "
+            f"exceeding the latency ceiling of {ceiling:,g} ms. Accuracy is not the problem "
             "here: the ceiling is one you set, and relaxing it may be all this needs."
         )
     if ceiling is not None and "latency" in gates:
         return (
             "No configuration cleared both gates during the search. Some held the accuracy "
-            f"floor and were excluded for exceeding the latency ceiling of {ceiling:,.0f} ms; "
+            f"floor and were excluded for exceeding the latency ceiling of {ceiling:,g} ms; "
             "the table below gives each candidate's accuracy and latency separately."
         )
     return (
@@ -219,7 +219,7 @@ def _why_the_holdout_lost(
         return (
             f"{name} held the accuracy floor on the held-out records "
             f"({_pct(holdout.accuracy)}), and was excluded only for its median latency of "
-            f"{holdout.latency_p50_ms:,.0f} ms against your ceiling of {ceiling:,.0f} ms. "
+            f"{holdout.latency_p50_ms:,g} ms against your ceiling of {ceiling:,g} ms. "
             "Accuracy is not the problem here: the ceiling is one you set."
         )
     if gate == "accuracy":
@@ -232,7 +232,7 @@ def _why_the_holdout_lost(
     return (
         f"{name} held the floor during the search, then did not qualify on held-out records it "
         f"had never seen: {_pct(holdout.accuracy)} accuracy at "
-        f"{holdout.latency_p50_ms:,.0f} ms median latency. The table below gives both against "
+        f"{holdout.latency_p50_ms:,g} ms median latency. The table below gives both against "
         "the floor and the ceiling."
     )
 
@@ -282,7 +282,7 @@ def _headline(
         parts.append(
             f"<p>Accuracy {_pct(recommended.accuracy)} against the control's "
             f"{_pct(control.accuracy)}. Median latency "
-            f"{recommended.latency_p50_ms:,.0f} ms against {control.latency_p50_ms:,.0f} ms.</p>"
+            f"{recommended.latency_p50_ms:,g} ms against {control.latency_p50_ms:,g} ms.</p>"
         )
     parts.append(
         f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
@@ -392,7 +392,7 @@ def _candidate_table(
         f'<td class="num">{_pct(control.accuracy)}</td>'
         f'<td class="num">{len(control.scores)}</td>'
         f'<td class="num">{_rate(_per_call(control))}</td>'
-        f'<td class="num">{control.latency_p50_ms:,.0f} ms</td>'
+        f'<td class="num">{control.latency_p50_ms:,g} ms</td>'
         "<td>sets the floor</td></tr>"
     ]
     for label, result in _labelled(outcome):
@@ -402,11 +402,11 @@ def _candidate_table(
             f'<td class="num">{_pct(result.accuracy)}</td>'
             f'<td class="num">{len(result.scores)}</td>'
             f'<td class="num">{_rate(_per_call(result))}</td>'
-            f'<td class="num">{result.latency_p50_ms:,.0f} ms</td>'
+            f'<td class="num">{result.latency_p50_ms:,g} ms</td>'
             f"<td>{_verdict(result, floor_accuracy, ceiling)}</td></tr>"
         )
     ceiling_note = (
-        f" A candidate whose median latency exceeded {ceiling:,.0f} ms fails whatever its "
+        f" A candidate whose median latency exceeded {ceiling:,g} ms fails whatever its "
         "accuracy." if ceiling is not None else ""
     )
     return (
