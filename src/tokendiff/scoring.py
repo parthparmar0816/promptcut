@@ -127,14 +127,10 @@ def _field_equivalent(
         return _lists_equivalent(baseline, candidate, field in spec.order_significant)
     if _canonical(baseline) == _canonical(candidate):
         return True
-    if rule is FieldRule.TEXT and judge is not None:
-        return judge.equivalent(_as_text(baseline), _as_text(candidate))
+    if rule is FieldRule.TEXT and isinstance(baseline, str) and isinstance(candidate, str):
+        # A judge can only speak to two pieces of prose, never to a field that changed type.
+        return judge is not None and judge.equivalent(baseline, candidate)
     return False
-
-
-def _as_text(value: Any) -> str:
-    """Render a value for the judge, passing strings through untouched so prose is never altered."""
-    return value if isinstance(value, str) else _canonical(value)
 
 
 def _parse_object(output: str) -> dict[str, Any] | None:

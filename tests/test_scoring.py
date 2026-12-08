@@ -202,6 +202,13 @@ def test_text_field_without_a_judge_must_be_identical() -> None:
     assert same.equivalent is True and differs.equivalent is False
 
 
+def test_text_rule_does_not_ask_the_judge_about_a_changed_type() -> None:
+    spec = FieldSpec({"summary": FieldRule.TEXT}, {}, set())
+    judge = FakeJudge(returns=True)
+    score = compare('{"summary": "one, two"}', '{"summary": ["one", "two"]}', spec, judge)
+    assert score.equivalent is False and judge.calls == []
+
+
 def test_identical_text_field_does_not_spend_a_judge_call() -> None:
     spec = FieldSpec({"summary": FieldRule.TEXT}, {}, set())
     judge = FakeJudge(returns=False)
