@@ -1,0 +1,287 @@
+"""Command-line entry point: one run, one report, and refusals that say what to fix.
+
+Every refusal here exits non-zero without writing a report. A half-written report is worse
+than none: it is the artifact a client forwards, and nobody reads an exit code off a file.
+"""
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from tokendiff.candidates import NoModelsConfigured, build_candidates
+from tokendiff.corpus import Corpus, CorpusTooSmall
+from tokendiff.fieldspec import infer
+from tokendiff.ingest import AmbiguousSchema, Mapping, load, load_call_definition, normalize
+from tokendiff.models import FieldRule, FieldSpec
+from tokendiff.prompts import variants
+from tokendiff.report import render
+from tokendiff.runner import PromptfooError, _npx
+from tokendiff.scoring import Judge, LlmJudge
+from tokendiff.search import ControlTooNoisy, search
+
+_BUILTIN_VARIANT_IDS = ("identity", "collapse_whitespace", "drop_examples")
+"""The variants ``prompts.variants`` always offers, pinned by a test so a fourth cannot go
+unreported as a dropped duplicate."""
+
+
+class _JudgeConfig(BaseModel):
+    """Which model judges free-text fields, and where its key is read from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+    api_key_env: str
+
+
+class _Config(BaseModel):
+    """Per-client run configuration, read from a YAML or JSON file.
+
+    Unknown keys are refused rather than ignored, so a mistyped key is a loud failure instead
+    of a silently defaulted run.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    models: list[str] = Field(default_factory=list)
+    floor: float = 0.98
+    budget_usd: float = 10.0
+    seed: int = 0
+    latency_ceiling_ms: float | None = None
+    param_grid: dict[str, list[Any]] = Field(default_factory=dict)
+    prompt_variants: dict[str, str] = Field(default_factory=dict)
+    mapping: Mapping | None = None
+    monthly_calls: int | None = None
+    field_rules: dict[str, FieldRule] | None = None
+    tolerances: dict[str, float] = Field(default_factory=dict)
+    order_significant: list[str] = Field(default_factory=list)
+    judge: _JudgeConfig | None = None
+
+
+def _load_config(path: Path) -> _Config:
+    """Read and validate the run configuration.
+
+    Args:
+        path: A `.json`, `.yaml` or `.yml` file, read as UTF-8. JSON is parsed as JSON, as in
+            ingest, because PyYAML reads exponent floats such as `1e-3` as strings.
+
+    Returns:
+        The validated configuration.
+
+    Raises:
+        ValueError: If the suffix is not supported, or the file does not validate.
+        yaml.YAMLError: If a YAML file is malformed.
+    """
+    text = path.read_text(encoding="utf-8")
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        raw = json.loads(text)
+    elif suffix in {".yaml", ".yml"}:
+        raw = yaml.safe_load(text)
+    else:
+        raise ValueError(f"unsupported config format {suffix!r}; expected .json, .yaml or .yml")
+    return _Config.model_validate(raw or {})
+
+
+def _comparison_spec(config: _Config, outputs: list[str]) -> tuple[FieldSpec, list[str]]:
+    """Choose the comparison rules and find the fields they leave to a judge.
+
+    Args:
+        config: The run configuration; its `field_rules`, when present, override inference.
+        outputs: Every scorable baseline output, used to see which fields exist at all.
+
+    Returns:
+        The spec to score with, and the fields seen in the outputs that it does not declare.
+        A client-written spec with a mistyped key downgrades a field from an exact comparison
+        to a judge's opinion, and this second list is where that becomes visible.
+    """
+    inferred = infer(outputs)
+    if config.field_rules is None:
+        return inferred, []
+    spec = FieldSpec(
+        dict(config.field_rules), dict(config.tolerances), set(config.order_significant)
+    )
+    return spec, sorted(set(inferred.rules) - set(spec.rules))
+
+
+def _prompt_variants(
+    template: str, extra: dict[str, str]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Build the prompt variants to replay and name the ones dropped as duplicates.
+
+    Args:
+        template: The client's prompt, exactly as written.
+        extra: Client-supplied variants, as variant id to prompt text.
+
+    Returns:
+        The variants to replay, and the ids dropped because their text matched an earlier
+        variant. A dropped variant is named rather than silently omitted.
+    """
+    kept = variants(template, extra)
+    kept_ids = {variant_id for variant_id, _ in kept}
+    offered = [*_BUILTIN_VARIANT_IDS, *extra]
+    return kept, [variant_id for variant_id in offered if variant_id not in kept_ids]
+
+
+def _judge(config: _JudgeConfig | None) -> Judge | None:
+    """Build the differential judge, if one is configured.
+
+    Args:
+        config: The judge section of the run configuration, or None.
+
+    Returns:
+        A judge, or None when free-text fields are to be compared byte for byte.
+
+    Raises:
+        ValueError: If the named environment variable holds no key. Running on without a judge
+            would mark every free-text field a regression and read as a broken pipeline.
+    """
+    if config is None:
+        return None
+    key = os.environ.get(config.api_key_env)
+    if not key:
+        raise ValueError(
+            f"the judge's api_key_env {config.api_key_env!r} is empty or unset; export it, or "
+            "remove the judge section to compare free text byte for byte"
+        )
+    return LlmJudge(config.model, key)
+
+
+def _report_ambiguous_schema(error: AmbiguousSchema, traffic: Path, config: Path) -> None:
+    """Turn ingest's refusal to guess a column mapping into something actionable."""
+    columns = "\n".join(f"  - {column}" for column in error.columns)
+    print(
+        "tokendiff will not guess which column holds the model's output. A wrong guess would\n"
+        "corrupt every number in the report, so there is no default.\n\n"
+        f"Columns seen in {traffic}:\n{columns}\n\n"
+        f"Add a mapping block to {config} naming them, for example:\n\n"
+        "mapping:\n"
+        "  inputs: [the column or columns the prompt fills from]\n"
+        "  baseline_output: the column holding the model's output\n"
+        "  record_id: optional, a stable id column\n"
+        "  error_field: optional, a column flagging a failed production call",
+        file=sys.stderr,
+    )
+
+
+def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> int:
+    """Ingest, search and report one call site.
+
+    Args:
+        args: Parsed `run` arguments.
+        runner: Executes the promptfoo command; injected so tests never shell out.
+
+    Returns:
+        0 once the report is written.
+
+    Raises:
+        AmbiguousSchema: If the configuration supplies no column mapping.
+        Exception: Every other failure propagates to `main`, which exits non-zero without
+            writing a report.
+    """
+    config = _load_config(Path(args.config))
+    call_def = load_call_definition(Path(args.call_def))
+    traffic = Path(args.traffic)
+    records = normalize(load(traffic), config.mapping)
+    judge = _judge(config.judge)
+    with TemporaryDirectory(prefix="tokendiff-corpus-") as tmp:
+        corpus = Corpus(Path(tmp) / "corpus.db")
+        corpus.add(records)
+        spec, undeclared = _comparison_spec(
+            config, [record.baseline_output for record in corpus.scorable()]
+        )
+        kept, dropped = _prompt_variants(call_def.prompt_template, config.prompt_variants)
+        candidates = build_candidates(
+            call_def, models=config.models, prompt_variants=kept, param_grid=config.param_grid
+        )
+        outcome = search(
+            call_def=call_def,
+            corpus=corpus,
+            candidates=candidates,
+            spec=spec,
+            floor=config.floor,
+            budget_usd=config.budget_usd,
+            latency_ceiling_ms=config.latency_ceiling_ms,
+            seed=config.seed,
+            judge=judge,
+            runner=runner,
+        )
+        out = render(
+            outcome,
+            monthly_calls=config.monthly_calls,
+            out=Path(args.out),
+            floor=config.floor,
+            spec=spec,
+            latency_ceiling_ms=config.latency_ceiling_ms,
+            undeclared_fields=undeclared,
+            dropped_variants=dropped,
+            errored_records=corpus.errored_count(),
+        )
+    print(f"Report written to {out}")
+    return 0
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    runner: Callable[[list[str], Path], str] = _npx,
+) -> int:
+    """Parse arguments, run one call site, and translate every failure into an exit code.
+
+    Args:
+        argv: Arguments to parse, or None to read them from the command line.
+        runner: Executes the promptfoo command, defaulting to the runner module's own so the
+            two cannot drift apart; injected so tests never shell out.
+
+    Returns:
+        0 on success, 2 when the traffic needs an explicit column mapping, 1 on any other
+        known failure. No report is written on a non-zero exit.
+    """
+    parser = argparse.ArgumentParser(
+        prog="tokendiff",
+        description="Prove an LLM pipeline change did not cost accuracy, and show what it saves.",
+    )
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    run = subcommands.add_parser(
+        "run", help="Replay logged traffic against candidate configurations and write a report."
+    )
+    run.add_argument("--traffic", required=True, help="Logged traffic: .jsonl, .csv or .json.")
+    run.add_argument(
+        "--call-def",
+        required=True,
+        dest="call_def",
+        help="The call definition in use: prompt, model and params.",
+    )
+    run.add_argument("--config", required=True, help="Run configuration: models, floor, budget.")
+    run.add_argument("--out", required=True, help="Where to write the HTML report.")
+    args = parser.parse_args(argv)
+    try:
+        return _run(args, runner)
+    except AmbiguousSchema as error:
+        _report_ambiguous_schema(error, Path(args.traffic), Path(args.config))
+        return 2
+    except KeyError as error:
+        print(
+            f"tokendiff: a row in {args.traffic} has no column {error}, which the mapping "
+            "names. Check the mapping against the file's real columns.",
+            file=sys.stderr,
+        )
+        return 1
+    except (
+        ControlTooNoisy,
+        CorpusTooSmall,
+        NoModelsConfigured,
+        PromptfooError,
+        OSError,
+        ValueError,
+        yaml.YAMLError,
+    ) as error:
+        print(f"tokendiff: {error}", file=sys.stderr)
+        return 1

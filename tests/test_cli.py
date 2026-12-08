@@ -1,0 +1,201 @@
+"""Tests for the CLI: wiring, the ambiguous-schema remedy, and failures that write no report."""
+
+import json
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from tokendiff.cli import _BUILTIN_VARIANT_IDS, main
+from tokendiff.prompts import variants
+
+BASELINE = '{"answer": "A", "appointment_ts": "2026-01-01T09:00:00Z"}'
+CONTROL_MODEL = "openai:current"
+CANDIDATE_MODEL = "openai:cheap"
+COSTS = {CONTROL_MODEL: 0.001, CANDIDATE_MODEL: 0.0002}
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+
+
+class Fake:
+    """Stands in for promptfoo: echoes each record's baseline, priced per model."""
+
+    def __init__(self, costs: dict[str, float], *, fail: bool = False) -> None:
+        self.costs = costs
+        self.fail = fail
+        self.models: list[str] = []
+
+    def __call__(self, cmd: list[str], cwd: Path) -> str:
+        if self.fail:
+            raise OSError("npx: command not found")
+        config = yaml.safe_load((cwd / "promptfooconfig.yaml").read_text(encoding="utf-8"))
+        model = config["providers"][0]["id"]
+        self.models.append(model)
+        rows = [
+            {
+                "testIdx": i,
+                "response": {"output": BASELINE},
+                "cost": self.costs[model],
+                "latencyMs": 100.0,
+            }
+            for i in range(len(config["tests"]))
+        ]
+        return json.dumps({"results": {"results": rows}})
+
+
+def _write_traffic(tmp_path: Path) -> Path:
+    rows: list[dict[str, Any]] = [
+        {"id": f"r{i:03d}", "rid": f"r{i:03d}", "output": BASELINE, "errored": False}
+        for i in range(60)
+    ]
+    rows += [
+        {"id": f"r{i:03d}", "rid": f"r{i:03d}", "output": "", "errored": True}
+        for i in range(60, 62)
+    ]
+    path = tmp_path / "traffic.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_call_def(tmp_path: Path) -> Path:
+    path = tmp_path / "call.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "prompt": "Answer for {{rid}}",
+                "model": CONTROL_MODEL,
+                "params": {"temperature": 0.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_config(tmp_path: Path, **overrides: Any) -> Path:
+    config: dict[str, Any] = {
+        "models": [CANDIDATE_MODEL],
+        "floor": 0.98,
+        "budget_usd": 5.0,
+        "seed": 7,
+        "monthly_calls": 100_000,
+        "mapping": {
+            "inputs": ["rid"],
+            "baseline_output": "output",
+            "record_id": "id",
+            "error_field": "errored",
+        },
+    }
+    config.update(overrides)
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def _run_cli(tmp_path: Path, fake: Fake, **overrides: Any) -> tuple[int, Path]:
+    out = tmp_path / "report.html"
+    code = main(
+        [
+            "run",
+            "--traffic", str(_write_traffic(tmp_path)),
+            "--call-def", str(_write_call_def(tmp_path)),
+            "--config", str(_write_config(tmp_path, **overrides)),
+            "--out", str(out),
+        ],
+        runner=fake,
+    )
+    return code, out
+
+
+def test_cli_run_writes_a_report(tmp_path: Path) -> None:
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake)
+    assert code == 0 and out.exists()
+    html = out.read_text(encoding="utf-8")
+    assert CANDIDATE_MODEL in html
+    # 30 search records, 30 held out: $0.001000 a call against $0.000200 over 100,000 calls.
+    assert "100,000" in html and "$80.00" in html
+    assert fake.models == [CONTROL_MODEL, CANDIDATE_MODEL, CANDIDATE_MODEL]
+
+
+def test_cli_reports_ambiguous_schema_with_the_column_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS), mapping=None)
+    err = capsys.readouterr().err
+    assert code == 2
+    assert not out.exists()
+    for column in ("id", "rid", "output", "errored"):
+        assert column in err
+    assert "mapping:" in err and "baseline_output:" in err
+
+
+def test_cli_refuses_to_guess_a_model_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS), models=[])
+    assert code == 1 and not out.exists()
+    assert "refusing to pick a default" in capsys.readouterr().err
+
+
+def test_cli_writes_no_report_when_a_replay_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS, fail=True))
+    assert code == 1
+    assert not out.exists()  # no failure text can reach an artifact that was never written
+    assert capsys.readouterr().err.strip()
+
+
+def test_cli_names_a_dropped_client_variant(tmp_path: Path) -> None:
+    code, out = _run_cli(
+        tmp_path, Fake(COSTS), prompt_variants={"clients_own_rewrite": "Answer for {{rid}}"}
+    )
+    assert code == 0
+    html = out.read_text(encoding="utf-8")
+    assert "clients_own_rewrite" in html and "duplicate" in html.lower()
+
+
+def test_cli_lists_a_field_the_spec_does_not_declare(tmp_path: Path) -> None:
+    code, out = _run_cli(
+        tmp_path,
+        Fake(COSTS),
+        field_rules={"answer": "exact", "appointment_tss": "ignore"},
+    )
+    assert code == 0
+    html = out.read_text(encoding="utf-8")
+    assert "<code>appointment_ts</code>" in html  # the key the typo left undeclared
+    assert "does not declare them" in html
+
+
+def test_cli_reports_the_errored_record_count(tmp_path: Path) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS))
+    assert code == 0
+    html = out.read_text(encoding="utf-8")
+    assert re.search(r"Records excluded from scoring \(errored\)</th><td>2</td>", html)
+
+
+def test_cli_refuses_a_judge_whose_api_key_is_not_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TOKENDIFF_TEST_KEY", raising=False)
+    code, out = _run_cli(
+        tmp_path,
+        Fake(COSTS),
+        judge={"model": "openai:judge", "api_key_env": "TOKENDIFF_TEST_KEY"},
+    )
+    assert code == 1 and not out.exists()
+    assert "TOKENDIFF_TEST_KEY" in capsys.readouterr().err
+
+
+def test_builtin_variant_ids_are_still_the_three_the_cli_names(tmp_path: Path) -> None:
+    # Every transform changes this template, so none of the three is dropped as a duplicate.
+    template = "Instructions.  \n\n\n\nExample: foo"
+    assert [vid for vid, _ in variants(template)] == list(_BUILTIN_VARIANT_IDS)
+
+
+def test_console_entry_point_is_declared() -> None:
+    config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    assert config["project"]["scripts"]["tokendiff"] == "tokendiff.cli:main"
