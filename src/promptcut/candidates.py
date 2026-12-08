@@ -5,7 +5,7 @@ import itertools
 import json
 from typing import Any
 
-from tokendiff.models import CallDefinition, Candidate
+from promptcut.models import CallDefinition, Candidate
 
 
 class NoModelsConfigured(Exception):

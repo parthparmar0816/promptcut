@@ -9,8 +9,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from tokendiff.ingest import AmbiguousSchema, Mapping, load, load_call_definition, normalize
-from tokendiff.models import Record
+from promptcut.ingest import AmbiguousSchema, Mapping, load, load_call_definition, normalize
+from promptcut.models import Record
 
 ROWS = [
     {"doc": "नमस्ते", "out": "એક"},

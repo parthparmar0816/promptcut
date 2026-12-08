@@ -3,8 +3,8 @@
 import json
 from urllib.error import URLError
 
-from tokendiff.models import FieldRule, FieldSpec, RecordScore
-from tokendiff.scoring import OPENROUTER_BASE_URL, Judge, LlmJudge, compare
+from promptcut.models import FieldRule, FieldSpec, RecordScore
+from promptcut.scoring import OPENROUTER_BASE_URL, Judge, LlmJudge, compare
 
 
 class FakeJudge:

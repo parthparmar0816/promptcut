@@ -1,4 +1,4 @@
-"""Trust boundary: turn a client's log export and call definition into validated tokendiff types.
+"""Trust boundary: turn a client's log export and call definition into validated promptcut types.
 
 Ingest fails loudly rather than guessing. A wrong guess about which column holds the model's
 output would silently corrupt every downstream number, so column mappings are never inferred.
@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from tokendiff.models import CallDefinition, Record
+from promptcut.models import CallDefinition, Record
 
 _FALSEY_STRINGS = frozenset({"false", "0", "no"})
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from tokendiff.prompts import variants
+from promptcut.prompts import variants
 
 
 def _text(variant_id: str, template: str, extra: dict[str, str] | None = None) -> str:

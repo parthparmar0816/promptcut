@@ -1,4 +1,4 @@
-# tokendiff v1 Implementation Plan
+# promptcut v1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, pydantic v2 (ingest validation only), stdlib `sqlite3`, `argparse`, `subprocess`; promptfoo invoked as an external Node CLI; pytest.
 
-**Spec:** `docs/superpowers/specs/2026-12-08-tokendiff-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-08-promptcut-design.md`
 
 ## Global Constraints
 
@@ -35,24 +35,24 @@
 
 | File | Responsibility |
 |---|---|
-| `src/tokendiff/models.py` | Dataclasses and enums shared by every stage |
-| `src/tokendiff/ingest.py` | Load jsonl/csv/json, normalize to `Record`, manual mapping override |
-| `src/tokendiff/fieldspec.py` | Infer a per-field comparison rule from baseline outputs |
-| `src/tokendiff/scoring.py` | Differential comparison of one candidate output against one baseline |
-| `src/tokendiff/corpus.py` | SQLite store, deterministic sampling, search/holdout split |
-| `src/tokendiff/prompts.py` | Mechanical prompt transforms |
-| `src/tokendiff/candidates.py` | Build the candidate space from config |
-| `src/tokendiff/runner.py` | Generate promptfoo config, invoke it, parse results |
-| `src/tokendiff/search.py` | Control run, budget ceiling, floor logic, holdout re-score |
-| `src/tokendiff/report.py` | Self-contained HTML report |
-| `src/tokendiff/cli.py` | `argparse` entry point wiring the stages |
+| `src/promptcut/models.py` | Dataclasses and enums shared by every stage |
+| `src/promptcut/ingest.py` | Load jsonl/csv/json, normalize to `Record`, manual mapping override |
+| `src/promptcut/fieldspec.py` | Infer a per-field comparison rule from baseline outputs |
+| `src/promptcut/scoring.py` | Differential comparison of one candidate output against one baseline |
+| `src/promptcut/corpus.py` | SQLite store, deterministic sampling, search/holdout split |
+| `src/promptcut/prompts.py` | Mechanical prompt transforms |
+| `src/promptcut/candidates.py` | Build the candidate space from config |
+| `src/promptcut/runner.py` | Generate promptfoo config, invoke it, parse results |
+| `src/promptcut/search.py` | Control run, budget ceiling, floor logic, holdout re-score |
+| `src/promptcut/report.py` | Self-contained HTML report |
+| `src/promptcut/cli.py` | `argparse` entry point wiring the stages |
 
 ---
 
 ### Task 1: Core models
 
 **Files:**
-- Create: `src/tokendiff/models.py`
+- Create: `src/promptcut/models.py`
 - Test: `tests/test_models.py`
 
 **Interfaces:**
@@ -76,7 +76,7 @@ def test_candidate_result_accuracy_is_fraction_equivalent():
 
 Run: `pytest tests/test_models.py -v` — Expected: FAIL, module not found.
 
-- [ ] **Step 3: Implement the models in `src/tokendiff/models.py`**
+- [ ] **Step 3: Implement the models in `src/promptcut/models.py`**
 
 Dataclasses, not pydantic — these are internal. `FieldSpec.rule_for(field: str) -> FieldRule` returns `TEXT` for any field not in `rules`; an unseen field is prose until proven otherwise. `CandidateResult.from_scores(...)` is a classmethod computing `accuracy` as the fraction of scores with `equivalent is True`.
 
@@ -87,7 +87,7 @@ Run: `pytest tests/test_models.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/models.py tests/test_models.py
+git add src/promptcut/models.py tests/test_models.py
 git commit -m "feat: core data models"
 ```
 
@@ -96,7 +96,7 @@ git commit -m "feat: core data models"
 ### Task 2: Ingest
 
 **Files:**
-- Create: `src/tokendiff/ingest.py`
+- Create: `src/promptcut/ingest.py`
 - Test: `tests/test_ingest.py`
 
 **Interfaces:**
@@ -136,7 +136,7 @@ def test_call_definition_missing_prompt_raises(): ...   # ValidationError, names
 
 Run: `pytest tests/test_ingest.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `load` and `normalize` in `src/tokendiff/ingest.py`**
+- [ ] **Step 3: Implement `load` and `normalize` in `src/promptcut/ingest.py`**
 
 `load_call_definition` reads a YAML/JSON file with keys `prompt`, `model`, `params` and validates it through a pydantic model before returning a `CallDefinition`; a missing `prompt` or `model` raises. `load` dispatches on suffix (`.jsonl`, `.csv`, `.json`) and raises `ValueError` naming the suffix for anything else. `normalize` **never infers a mapping**: with `mapping=None` it always raises `AmbiguousSchema` carrying every column seen. A row whose `error_field` holds a truthy value yields `errored=True` and is kept.
 
@@ -147,7 +147,7 @@ Run: `pytest tests/test_ingest.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/ingest.py tests/test_ingest.py
+git add src/promptcut/ingest.py tests/test_ingest.py
 git commit -m "feat: ingest with explicit field mapping"
 ```
 
@@ -156,7 +156,7 @@ git commit -m "feat: ingest with explicit field mapping"
 ### Task 3: Field-spec inference
 
 **Files:**
-- Create: `src/tokendiff/fieldspec.py`
+- Create: `src/promptcut/fieldspec.py`
 - Test: `tests/test_fieldspec.py`
 
 **Interfaces:**
@@ -186,7 +186,7 @@ def test_non_json_outputs_yield_empty_spec():      # Review Focus 2
 
 Run: `pytest tests/test_fieldspec.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `infer` in `src/tokendiff/fieldspec.py`**
+- [ ] **Step 3: Implement `infer` in `src/promptcut/fieldspec.py`**
 
 Parse each output as JSON, skipping any that fail. Pin these: every value numeric → `NUMERIC` with tolerance `0.01`; every value matching an ISO-8601 timestamp or a uuid → `IGNORE`; mean string length over 40 → `TEXT`. Everything else → `EXACT`. Remaining heuristics are the implementer's call. If no output parses, return an empty `FieldSpec`.
 
@@ -197,7 +197,7 @@ Run: `pytest tests/test_fieldspec.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/fieldspec.py tests/test_fieldspec.py
+git add src/promptcut/fieldspec.py tests/test_fieldspec.py
 git commit -m "feat: infer per-field comparison rules"
 ```
 
@@ -206,7 +206,7 @@ git commit -m "feat: infer per-field comparison rules"
 ### Task 4: Differential scoring
 
 **Files:**
-- Create: `src/tokendiff/scoring.py`
+- Create: `src/promptcut/scoring.py`
 - Test: `tests/test_scoring.py`
 
 **Interfaces:**
@@ -247,7 +247,7 @@ def test_devanagari_values_compare_byte_identical():         # Review Focus 5
 
 Run: `pytest tests/test_scoring.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `compare` in `src/tokendiff/scoring.py`**
+- [ ] **Step 3: Implement `compare` in `src/promptcut/scoring.py`**
 
 If either side fails to parse as JSON, fall back to whole-output comparison: exact match, else the judge if one was supplied, else `equivalent=False`. For JSON, compare the union of both key sets so missing and extra fields both fail. `TEXT` fields go to the judge; with no judge, a `TEXT` field that is not byte-identical fails. Lists compare order-insensitively unless the field is in `spec.order_significant`. No normalization of case, whitespace or Unicode.
 
@@ -258,7 +258,7 @@ Run: `pytest tests/test_scoring.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/scoring.py tests/test_scoring.py
+git add src/promptcut/scoring.py tests/test_scoring.py
 git commit -m "feat: differential scoring with regression-on-ambiguity"
 ```
 
@@ -280,7 +280,7 @@ def test_judge_transport_error_is_not_equivalent(): ...
 
 Run: `pytest tests/test_scoring.py -k judge -v` — Expected: FAIL.
 
-- [ ] **Step 8: Implement `LlmJudge` in `src/tokendiff/scoring.py`**
+- [ ] **Step 8: Implement `LlmJudge` in `src/promptcut/scoring.py`**
 
 `LlmJudge(model: str, api_key: str, base_url: str = OPENROUTER_BASE_URL, post: Callable = _urllib_post)` satisfying the `Judge` protocol. One chat-completion call over `urllib.request` — no new dependency. The prompt asks strictly whether the two outputs are **equivalent**, never which is better, and requires a bare `yes` or `no`. Any other reply, and any transport error, returns `False`.
 
@@ -289,7 +289,7 @@ Run: `pytest tests/test_scoring.py -k judge -v` — Expected: FAIL.
 Run: `pytest tests/test_scoring.py -v` — Expected: PASS.
 
 ```bash
-git add src/tokendiff/scoring.py tests/test_scoring.py
+git add src/promptcut/scoring.py tests/test_scoring.py
 git commit -m "feat: differential llm judge"
 ```
 
@@ -298,7 +298,7 @@ git commit -m "feat: differential llm judge"
 ### Task 5: Corpus store and holdout split
 
 **Files:**
-- Create: `src/tokendiff/corpus.py`
+- Create: `src/promptcut/corpus.py`
 - Test: `tests/test_corpus.py`
 
 **Interfaces:**
@@ -322,7 +322,7 @@ def test_split_refuses_a_corpus_too_small():                 # Review Focus 3
 
 Run: `pytest tests/test_corpus.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `Corpus` in `src/tokendiff/corpus.py`**
+- [ ] **Step 3: Implement `Corpus` in `src/promptcut/corpus.py`**
 
 One table, `inputs` stored as a JSON string. `split` shuffles `scorable()` with `random.Random(seed)`. Raise `CorpusTooSmall` when either partition would hold fewer than 30 records, naming the count found and the count needed.
 
@@ -333,7 +333,7 @@ Run: `pytest tests/test_corpus.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/corpus.py tests/test_corpus.py
+git add src/promptcut/corpus.py tests/test_corpus.py
 git commit -m "feat: sqlite corpus with deterministic holdout split"
 ```
 
@@ -342,7 +342,7 @@ git commit -m "feat: sqlite corpus with deterministic holdout split"
 ### Task 6: Prompt variants and candidate space
 
 **Files:**
-- Create: `src/tokendiff/prompts.py`, `src/tokendiff/candidates.py`
+- Create: `src/promptcut/prompts.py`, `src/promptcut/candidates.py`
 - Test: `tests/test_prompts.py`, `tests/test_candidates.py`
 
 **Interfaces:**
@@ -381,7 +381,7 @@ Run: `pytest tests/test_prompts.py tests/test_candidates.py -v` — Expected: PA
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/prompts.py src/tokendiff/candidates.py tests/test_prompts.py tests/test_candidates.py
+git add src/promptcut/prompts.py src/promptcut/candidates.py tests/test_prompts.py tests/test_candidates.py
 git commit -m "feat: mechanical prompt variants and candidate space"
 ```
 
@@ -390,7 +390,7 @@ git commit -m "feat: mechanical prompt variants and candidate space"
 ### Task 7: promptfoo runner
 
 **Files:**
-- Create: `src/tokendiff/runner.py`
+- Create: `src/promptcut/runner.py`
 - Test: `tests/test_runner.py`
 
 **Interfaces:**
@@ -422,7 +422,7 @@ def test_result_missing_a_record_raises(tmp_path):             # Review Focus 1
 
 Run: `pytest tests/test_runner.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `run_candidate` in `src/tokendiff/runner.py`**
+- [ ] **Step 3: Implement `run_candidate` in `src/promptcut/runner.py`**
 
 Write a `promptfooconfig.yaml` into `workdir` with the candidate's model as the single provider, its prompt as the single prompt, and one test per record carrying that record's inputs as vars. Invoke `npx promptfoo@latest eval --output results.json`. Parse per-result output, cost and latency. **Any failure — non-zero exit, unparseable JSON, or a result count that does not match the record count — raises `PromptfooError`.** A partial result set is never returned.
 
@@ -433,7 +433,7 @@ Run: `pytest tests/test_runner.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/runner.py tests/test_runner.py
+git add src/promptcut/runner.py tests/test_runner.py
 git commit -m "feat: promptfoo runner that fails loudly"
 ```
 
@@ -442,7 +442,7 @@ git commit -m "feat: promptfoo runner that fails loudly"
 ### Task 8: Search — control, budget, floor, holdout
 
 **Files:**
-- Create: `src/tokendiff/search.py`
+- Create: `src/promptcut/search.py`
 - Test: `tests/test_search.py`
 
 **Interfaces:**
@@ -476,7 +476,7 @@ def test_no_passing_candidate_yields_none_not_the_least_bad(): ...
 
 Run: `pytest tests/test_search.py -v` — Expected: FAIL.
 
-- [ ] **Step 3: Implement `search` in `src/tokendiff/search.py`**
+- [ ] **Step 3: Implement `search` in `src/promptcut/search.py`**
 
 For each candidate: `run_candidate` returns `RawCall`s, each is passed through `compare` against its record's baseline to give a `RecordScore`, and `CandidateResult.from_scores` aggregates them with summed cost and median latency. Split the corpus, run the control (the unchanged `call_def`) on the search partition, then candidates cheapest-first, accumulating spend and stopping when it would exceed `budget_usd` (`stopped_reason="budget"`, else `"exhausted"`). A candidate passes when `accuracy >= control.accuracy * floor` and, if a ceiling is set, `latency_p50_ms <= latency_ceiling_ms`. Re-score the cheapest passing candidate on the holdout partition; if it fails there, `recommended` is `None` and `holdout` still carries the result. Never fall back to the least-bad candidate.
 
@@ -487,7 +487,7 @@ Run: `pytest tests/test_search.py -v` — Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/search.py tests/test_search.py
+git add src/promptcut/search.py tests/test_search.py
 git commit -m "feat: search with control run, relative floor and holdout"
 ```
 
@@ -496,12 +496,12 @@ git commit -m "feat: search with control run, relative floor and holdout"
 ### Task 9: Report and CLI
 
 **Files:**
-- Create: `src/tokendiff/report.py`, `src/tokendiff/cli.py`, `pyproject.toml`, `README.md`
+- Create: `src/promptcut/report.py`, `src/promptcut/cli.py`, `pyproject.toml`, `README.md`
 - Test: `tests/test_report.py`, `tests/test_cli.py`
 
 **Interfaces:**
 - Consumes: Tasks 1–8.
-- Produces: `render(outcome: SearchOutcome, *, monthly_calls: int | None, out: Path) -> Path`; console entry point `tokendiff`.
+- Produces: `render(outcome: SearchOutcome, *, monthly_calls: int | None, out: Path) -> Path`; console entry point `promptcut`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -537,7 +537,7 @@ Run: `pytest -v` — Expected: PASS, whole suite.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tokendiff/report.py src/tokendiff/cli.py pyproject.toml README.md tests/
+git add src/promptcut/report.py src/promptcut/cli.py pyproject.toml README.md tests/
 git commit -m "feat: html report and cli"
 ```
 

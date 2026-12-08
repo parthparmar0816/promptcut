@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 import yaml
 
-from tokendiff.models import Candidate, Record
-from tokendiff.runner import PromptfooError, RawCall, run_candidate
+from promptcut.models import Candidate, Record
+from promptcut.runner import PromptfooError, RawCall, run_candidate
 
 PROMPT = 'Say: "hi" - {{name}}\nनमस्ते: {{city}}'
 CAND = Candidate("c1", "openai:gpt-4o-mini", PROMPT, {"temperature": 0.0})

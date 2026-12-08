@@ -1,8 +1,8 @@
-# tokendiff
+# promptcut
 
 Prove an LLM pipeline change did not cost accuracy, and show what it saves.
 
-tokendiff replays your own logged traffic against cheaper configurations, scores each
+promptcut replays your own logged traffic against cheaper configurations, scores each
 replay **against what your pipeline already shipped**, and writes one self-contained HTML
 file you can hand to whoever signs the invoice.
 
@@ -66,7 +66,7 @@ judge:                  # optional; only free-text fields need one
 ## Run
 
 ```bash
-uv run tokendiff run \
+uv run promptcut run \
   --traffic traffic.jsonl \
   --call-def call.yaml \
   --config config.yaml \
@@ -87,7 +87,7 @@ non-zero exit** — there is no such thing as a partial report.
   recommendation on a held-out partition, and those hold different numbers of records.
 - **No monthly figure without a real monthly volume.** The per-call rates and the percentage
   saving are measured and need no assumption. A monthly number would need to assume your
-  exported sample is a month of traffic, which it almost never is, so tokendiff does not
+  exported sample is a month of traffic, which it almost never is, so promptcut does not
   guess one: set `monthly_calls`, or apply the percentage to an actual bill.
 - **The recommendation is a holdout score.** The cheapest candidate that passes the search is
   re-scored on records the search never saw; that number is the one reported. If it fails

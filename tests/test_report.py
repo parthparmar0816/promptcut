@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from tokendiff.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
-from tokendiff.report import _failed_gate, render
-from tokendiff.search import SearchOutcome, _passes
+from promptcut.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
+from promptcut.report import _failed_gate, render
+from promptcut.search import SearchOutcome, _passes
 
 SPEC = FieldSpec({"answer": FieldRule.EXACT, "appointment_ts": FieldRule.IGNORE}, {}, set())
 

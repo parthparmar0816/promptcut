@@ -1,8 +1,8 @@
-# Design: tokendiff
+# Design: promptcut
 
 **Date:** 2026-12-08
 **Status:** draft, awaiting approval
-**Working name:** `tokendiff` — placeholder, not decided.
+**Working name:** `promptcut` — placeholder, not decided.
 
 ---
 

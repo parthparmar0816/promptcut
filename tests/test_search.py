@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 import yaml
 
-from tokendiff.corpus import Corpus
-from tokendiff.models import CallDefinition, Candidate, FieldRule, FieldSpec, Record
-from tokendiff.runner import PromptfooError
-from tokendiff.search import HOLDOUT_FRACTION, ControlTooNoisy, SearchOutcome, search
+from promptcut.corpus import Corpus
+from promptcut.models import CallDefinition, Candidate, FieldRule, FieldSpec, Record
+from promptcut.runner import PromptfooError
+from promptcut.search import HOLDOUT_FRACTION, ControlTooNoisy, SearchOutcome, search
 
 SEED = 7
 BASELINE = '{"answer": "A"}'

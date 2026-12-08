@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 import yaml
 
-from tokendiff.cli import _BUILTIN_VARIANT_IDS, main
-from tokendiff.prompts import variants
+from promptcut.cli import _BUILTIN_VARIANT_IDS, main
+from promptcut.prompts import variants
 
 BASELINE = '{"answer": "A", "appointment_ts": "2026-01-01T09:00:00Z"}'
 CONTROL_MODEL = "openai:current"
@@ -182,14 +182,14 @@ def test_cli_reports_the_errored_record_count(tmp_path: Path) -> None:
 def test_cli_refuses_a_judge_whose_api_key_is_not_set(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("TOKENDIFF_TEST_KEY", raising=False)
+    monkeypatch.delenv("PROMPTCUT_TEST_KEY", raising=False)
     code, out = _run_cli(
         tmp_path,
         Fake(COSTS),
-        judge={"model": "openai:judge", "api_key_env": "TOKENDIFF_TEST_KEY"},
+        judge={"model": "openai:judge", "api_key_env": "PROMPTCUT_TEST_KEY"},
     )
     assert code == 1 and not out.exists()
-    assert "TOKENDIFF_TEST_KEY" in capsys.readouterr().err
+    assert "PROMPTCUT_TEST_KEY" in capsys.readouterr().err
 
 
 def test_builtin_variant_ids_are_still_the_three_the_cli_names() -> None:
@@ -200,7 +200,7 @@ def test_builtin_variant_ids_are_still_the_three_the_cli_names() -> None:
 
 def test_console_entry_point_is_declared() -> None:
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    assert config["project"]["scripts"]["tokendiff"] == "tokendiff.cli:main"
+    assert config["project"]["scripts"]["promptcut"] == "promptcut.cli:main"
 
 
 def test_cli_names_the_mapped_column_a_row_is_missing(

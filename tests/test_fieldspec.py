@@ -2,8 +2,8 @@
 
 import json
 
-from tokendiff.fieldspec import infer
-from tokendiff.models import FieldRule
+from promptcut.fieldspec import infer
+from promptcut.models import FieldRule
 
 
 def test_all_numeric_field_becomes_numeric_with_tolerance() -> None:

@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any
 
-from tokendiff.models import FieldRule, FieldSpec
+from promptcut.models import FieldRule, FieldSpec
 
 _NUMERIC_TOLERANCE = 0.01
 _PROSE_MEAN_LENGTH = 40

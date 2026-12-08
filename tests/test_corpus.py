@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tokendiff.corpus import Corpus, CorpusTooSmall
-from tokendiff.models import Record
+from promptcut.corpus import Corpus, CorpusTooSmall
+from promptcut.models import Record
 
 
 def _records(n: int, errored_every: int = 0) -> list[Record]:

@@ -1,6 +1,6 @@
 """Render one run's evidence as a single self-contained HTML file.
 
-This is the only part of tokendiff a client ever sees, and the artifact they forward to whoever
+This is the only part of promptcut a client ever sees, and the artifact they forward to whoever
 signs the invoice, so a number that is wrong here is not an internal defect but a false claim
 made to someone who will act on it.
 
@@ -18,8 +18,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tokendiff.models import CandidateResult, FieldRule, FieldSpec, RecordScore
-from tokendiff.search import SearchOutcome, _passes
+from promptcut.models import CandidateResult, FieldRule, FieldSpec, RecordScore
+from promptcut.search import SearchOutcome, _passes
 
 MAX_SAMPLE_DIFFS = 5
 
@@ -348,7 +348,7 @@ def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
             "call volume was supplied. Extrapolating one from this sample would assume the "
             "sample is a month of your traffic, and it almost never is: a sample is exported "
             "precisely because there is far more of it. Rather than lead with a fabricated "
-            "number, tokendiff reports only what it measured. Supply your real monthly volume "
+            "number, promptcut reports only what it measured. Supply your real monthly volume "
             "(<code>monthly_calls</code> in the run configuration), or apply the percentage "
             "above to an actual bill — the percentage is the same either way.</p>"
         )
@@ -487,7 +487,7 @@ def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str], inferred: bool
     Args:
         spec: The rules the run scored with.
         undeclared: Fields seen in the baseline outputs that the spec does not declare.
-        inferred: Whether tokendiff guessed these rules from the data rather than being told
+        inferred: Whether promptcut guessed these rules from the data rather than being told
             them. An inferred spec declares every field it saw by construction, so calling it
             "declared" would be a hollow reassurance about a guess.
 
@@ -521,7 +521,7 @@ def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str], inferred: bool
         parts.append(
             '<p>These rules were <strong>inferred from your baseline outputs</strong>, not '
             "declared by you. Every field that appears in the outputs therefore has a rule, "
-            "but tokendiff guessed which rule. Check the table below: an inferred rule is the "
+            "but promptcut guessed which rule. Check the table below: an inferred rule is the "
             "cheapest thing in this report to get wrong.</p>"
         )
     else:
@@ -606,7 +606,7 @@ def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None)
         "<h2>What differed</h2>\n"
         "<p>You adjudicate these, not us. We never overrule a flagged difference on your "
         "behalf, because only you know which differences matter.</p>\n"
-        '<p class="note">tokendiff records which fields differed, never what they contained, '
+        '<p class="note">promptcut records which fields differed, never what they contained, '
         "so none of your model's output text appears in this file. The record ids are the ones "
         "from your own log, so you can look each pair up there.</p>\n"
         f"{body}"
@@ -671,7 +671,7 @@ def render(
     generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M %Z")
     body = "\n".join(
         [
-            "<h1>tokendiff: did this change cost you accuracy?</h1>",
+            "<h1>promptcut: did this change cost you accuracy?</h1>",
             f'<p class="dateline">Generated <strong>{generated}</strong>. Every figure below '
             "comes from that single run; nothing here is updated afterwards.</p>",
             _headline(outcome, floor, floor_accuracy, latency_ceiling_ms),
@@ -685,7 +685,7 @@ def render(
     document = (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        "<title>tokendiff report</title>\n"
+        "<title>promptcut report</title>\n"
         f"<style>{_STYLE}</style>\n</head>\n<body>\n{body}\n</body>\n</html>\n"
     )
     partial = out.with_name(f"{out.name}.partial")

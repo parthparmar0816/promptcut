@@ -1,4 +1,4 @@
-"""Core dataclasses passed between tokendiff's ingest, scoring, corpus, search and report stages."""
+"""Core dataclasses passed between promptcut's ingest, scoring, corpus, search and report stages."""
 
 from dataclasses import dataclass
 from enum import StrEnum

@@ -29,10 +29,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from tokendiff.corpus import Corpus
-from tokendiff.models import CallDefinition, Candidate, CandidateResult, FieldSpec, Record
-from tokendiff.runner import _npx, run_candidate
-from tokendiff.scoring import Judge, compare
+from promptcut.corpus import Corpus
+from promptcut.models import CallDefinition, Candidate, CandidateResult, FieldSpec, Record
+from promptcut.runner import _npx, run_candidate
+from promptcut.scoring import Judge, compare
 
 HOLDOUT_FRACTION = 0.5
 CONTROL_ID = "control"
@@ -211,7 +211,7 @@ def search(
     control_candidate = Candidate(
         CONTROL_ID, call_def.model, call_def.prompt_template, call_def.params
     )
-    with tempfile.TemporaryDirectory(prefix="tokendiff-search-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="promptcut-search-") as tmp:
         root = Path(tmp)
 
         def _run(candidate: Candidate, records: list[Record], name: str) -> CandidateResult:

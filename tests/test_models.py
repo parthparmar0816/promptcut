@@ -2,7 +2,7 @@
 
 import pytest
 
-from tokendiff.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
+from promptcut.models import Candidate, CandidateResult, FieldRule, FieldSpec, RecordScore
 
 
 @pytest.fixture

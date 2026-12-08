@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 
-from tokendiff.models import Record
+from promptcut.models import Record
 
 MIN_PARTITION = 30
 

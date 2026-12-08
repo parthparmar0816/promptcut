@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from tokendiff.models import Candidate, Record
+from promptcut.models import Candidate, Record
 
 CONFIG_NAME = "promptfooconfig.yaml"
 RESULTS_NAME = "results.json"

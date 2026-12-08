@@ -16,16 +16,16 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from tokendiff.candidates import NoModelsConfigured, build_candidates
-from tokendiff.corpus import Corpus, CorpusTooSmall
-from tokendiff.fieldspec import infer
-from tokendiff.ingest import AmbiguousSchema, Mapping, load, load_call_definition, normalize
-from tokendiff.models import FieldRule, FieldSpec
-from tokendiff.prompts import variants
-from tokendiff.report import render
-from tokendiff.runner import PromptfooError, _npx
-from tokendiff.scoring import Judge, LlmJudge
-from tokendiff.search import ControlTooNoisy, search
+from promptcut.candidates import NoModelsConfigured, build_candidates
+from promptcut.corpus import Corpus, CorpusTooSmall
+from promptcut.fieldspec import infer
+from promptcut.ingest import AmbiguousSchema, Mapping, load, load_call_definition, normalize
+from promptcut.models import FieldRule, FieldSpec
+from promptcut.prompts import variants
+from promptcut.report import render
+from promptcut.runner import PromptfooError, _npx
+from promptcut.scoring import Judge, LlmJudge
+from promptcut.search import ControlTooNoisy, search
 
 _BUILTIN_VARIANT_IDS = ("identity", "collapse_whitespace", "drop_examples")
 """The variants ``prompts.variants`` always offers, pinned by a test so a fourth cannot go
@@ -197,7 +197,7 @@ def _report_ambiguous_schema(error: AmbiguousSchema, traffic: Path, config: Path
     """
     columns = "\n".join(f"  - {column}" for column in error.columns)
     print(
-        "tokendiff will not guess which column holds the model's output. A wrong guess would\n"
+        "promptcut will not guess which column holds the model's output. A wrong guess would\n"
         "corrupt every number in the report, so there is no default.\n\n"
         f"Columns seen in {traffic}:\n{columns}\n\n"
         f"Add a mapping block to {config} naming them, for example:\n\n"
@@ -219,7 +219,7 @@ def _warn_if_stale(out: Path, existed: bool) -> None:
     """
     if existed:
         print(
-            f"tokendiff: no report was written. The file at {out} is from an earlier run and "
+            f"promptcut: no report was written. The file at {out} is from an earlier run and "
             "has not been updated; do not forward it as this run's result.",
             file=sys.stderr,
         )
@@ -254,7 +254,7 @@ def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> 
             "mapping against the file's real columns"
         ) from error
     judge = _judge(config.judge)
-    with TemporaryDirectory(prefix="tokendiff-corpus-") as tmp:
+    with TemporaryDirectory(prefix="promptcut-corpus-") as tmp:
         corpus = Corpus(Path(tmp) / "corpus.db")
         corpus.add(records)
         spec, undeclared = _comparison_spec(
@@ -309,7 +309,7 @@ def main(
         known failure. No report is written on a non-zero exit.
     """
     parser = argparse.ArgumentParser(
-        prog="tokendiff",
+        prog="promptcut",
         description="Prove an LLM pipeline change did not cost accuracy, and show what it saves.",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -343,6 +343,6 @@ def main(
         ValueError,
         yaml.YAMLError,
     ) as error:
-        print(f"tokendiff: {error}", file=sys.stderr)
+        print(f"promptcut: {error}", file=sys.stderr)
         _warn_if_stale(out, stale)
         return 1

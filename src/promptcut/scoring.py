@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any, Protocol, TypeGuard
 
-from tokendiff.models import FieldRule, FieldSpec, RecordScore
+from promptcut.models import FieldRule, FieldSpec, RecordScore
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
