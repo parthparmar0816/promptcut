@@ -84,8 +84,13 @@ Things that would make this a failure even if it technically worked:
 - **Foreign pipelines.** We are measuring code we did not write, in languages
   and frameworks we do not control. We see one call site's inputs, outputs,
   prompt and parameters — not the surrounding orchestration.
-- **Built on promptfoo** (see below). Its licence governs ours — confirm MIT vs
-  Apache-2.0 before publishing.
+- **Built on promptfoo**, invoked as an **external subprocess** via `npx` — not
+  linked, vendored or imported. Subprocess invocation creates no derivative work,
+  so promptfoo's licence (MIT, confirmed from the registry) does **not** govern
+  ours. The licence is a free choice; see *Licence* below.
+  *(Corrected: an earlier draft of this document said our licence must match
+  promptfoo's. That was wrong, and it would have made a real decision look like a
+  formality.)*
 - **Small team.** Scope must survive one or two people building part-time.
 
 ---
@@ -393,6 +398,27 @@ Confirmed with the project owner.
 
 The savings guarantee is the structural anchor: it requires a human standing
 behind a number and therefore cannot be forked away.
+
+---
+
+## Licence
+
+Not yet chosen; **no `LICENSE` file exists**, which currently means all rights
+reserved — nobody may legally use the code, which defeats the point of
+publishing it. This must be settled before the first push.
+
+The choice is genuinely free (see *Constraints*). Two candidates:
+
+| | For | Against |
+|---|---|---|
+| **MIT** | Shortest, most familiar, matches promptfoo | No express patent grant |
+| **Apache-2.0** | Express patent grant and retaliation clause; what corporate legal departments prefer | Longer, requires a NOTICE file |
+
+**Recommendation: Apache-2.0.** This product is aimed at regulated fintech and
+healthcare buyers — organisations with legal departments, who are measurably
+more comfortable adopting Apache-2.0 precisely because of the patent grant. The
+cost is one extra file; the cost of changing licence after people have forked is
+much higher.
 
 ---
 
