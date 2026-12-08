@@ -165,8 +165,11 @@ def _why_none_passed(
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
-        A sentence naming the gate that actually bit, or saying that nothing was measured at
-        all when the budget stopped the search before the first candidate ran. A candidate
+        A sentence naming the gate that actually bit, or, when the budget stopped the search
+        before the first candidate ran, saying that the control consumed it and no candidate
+        was measured. The control itself did run and was paid for, which is why the budget was
+        gone, so "nothing was measured" would contradict the spend figure on the page. A
+        candidate
         excluded only for latency held accuracy comfortably, and the ceiling is the client's
         own to relax, so blaming accuracy there would send them to fix something that is not
         broken; reporting the outcome of a measurement that never happened would be worse
@@ -174,10 +177,10 @@ def _why_none_passed(
     """
     if not searched:
         return (
-            "<strong>No candidate was tried at all.</strong> The budget did not cover a single "
-            "candidate run after the control, so nothing was measured and this run supports no "
-            "conclusion about accuracy in either direction. Raise <code>budget_usd</code> and "
-            "run again."
+            "<strong>No candidate was tried at all.</strong> The control ran and consumed the "
+            "budget, leaving nothing to replay a candidate with. The control's own accuracy "
+            "below is therefore the only thing this run measured, and no conclusion about any "
+            "candidate's accuracy is available. Raise <code>budget_usd</code> and run again."
         )
     gates = {_failed_gate(r, floor_accuracy, ceiling) for r in searched}
     if ceiling is not None and gates == {"latency"}:
