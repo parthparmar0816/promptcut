@@ -48,7 +48,10 @@ def test_writes_config_with_candidate_model_and_prompt(tmp_path: Path) -> None:
     assert config["providers"] == [{"id": "openai:gpt-4o-mini", "config": {"temperature": 0.0}}]
     assert [t["vars"] for t in config["tests"]] == [r.inputs for r in RECS]
     assert "અમદાવાદ" in (tmp_path / "promptfooconfig.yaml").read_text(encoding="utf-8")
-    assert seen[0][:3] == ["npx", "promptfoo@latest", "eval"]
+    assert seen[0] == [
+        "npx", "promptfoo@latest", "eval", "-c", "promptfooconfig.yaml",
+        "--output", "results.json", "--no-cache",
+    ]
 
 
 def test_parses_outputs_costs_and_latencies_from_result_json(tmp_path: Path) -> None:

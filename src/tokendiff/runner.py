@@ -131,7 +131,10 @@ def run_candidate(
     )
     # A reused workdir must not let a stale results file stand in for this run's.
     (workdir / RESULTS_NAME).unlink(missing_ok=True)
-    cmd = ["npx", "promptfoo@latest", "eval", "-c", CONFIG_NAME, "--output", RESULTS_NAME]
+    # A cached row reports cost and latency of a call that did not happen on this run.
+    cmd = [
+        "npx", "promptfoo@latest", "eval", "-c", CONFIG_NAME, "--output", RESULTS_NAME, "--no-cache"
+    ]
     try:
         text = runner(cmd, workdir)
     except (subprocess.CalledProcessError, OSError) as exc:
