@@ -431,7 +431,10 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
 
     Returns:
         The run-facts table, the note on errored records, and either the dropped variants or
-        a statement that none were dropped as duplicates.
+        a statement that none were dropped as duplicates. ``spend_usd`` is the only total in
+        the whole report: money actually spent on the run. It is never compared with anything,
+        because relating a total to a per-call figure is the partition-ratio error every other
+        figure here is shaped to avoid.
     """
     holdout = outcome.holdout
     held = (
@@ -450,8 +453,7 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
         ("Records excluded from scoring (errored)", str(errored_records)),
         ("Candidates replayed", str(len(outcome.searched))),
         ("Search ended because", stopped),
-        # A deliberate run total: money actually spent. It must never be related to a
-        # per-call figure, which is what would reintroduce the partition-ratio error.
+        # The one deliberate total here; see this function's docstring.
         ("Total spend for this run", _money(outcome.spend_usd)),
     ]
     body = "\n".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in rows)

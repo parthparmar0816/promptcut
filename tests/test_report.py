@@ -339,8 +339,7 @@ def _hostile_result(records: int) -> CandidateResult:
 
 
 def test_every_interpolated_value_is_escaped(tmp_path: Path) -> None:
-    # The control's id and model come from the client's call definition, so they are hostile
-    # input too, not ours.
+    # The control's id and model come from the client's call definition: hostile input too.
     control = _hostile_result(10)
     result = _hostile_result(10)
     spec = FieldSpec({EVIL: FieldRule.IGNORE}, {}, set())
@@ -376,9 +375,7 @@ def test_the_report_dates_itself_in_utc(tmp_path: Path) -> None:
 def test_failing_the_search_and_having_a_gate_to_name_are_the_same_thing(
     differing: int, latency_ms: float, ceiling: float | None
 ) -> None:
-    # _failed_gate restates the two halves of _passes rather than calling it, because the
-    # headline has to say which half bit. Add a third gate to _passes without updating
-    # _failed_gate and a candidate fails with nothing to blame: this is where that goes red.
+    # A third gate added to _passes without updating _failed_gate goes red here.
     result = _result("c", 70, cost_usd=0.1, differing=differing, latency_ms=latency_ms)
     failed = not _passes(result, 0.882, ceiling)
     assert failed == (_failed_gate(result, 0.882, ceiling) != "neither")

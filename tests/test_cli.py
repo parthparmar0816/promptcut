@@ -254,8 +254,7 @@ def test_cli_says_the_spec_was_inferred_when_the_config_declares_no_rules(
 def test_cli_rejects_a_floor_that_would_make_the_verdict_meaningless(
     tmp_path: Path, floor: float
 ) -> None:
-    # search guards floor too, before any spend; the config bound only fails earlier and names
-    # the config field. This pins the behaviour, not which of the two layers delivers it.
+    # search guards floor too; the config bound only fails earlier and names the config field.
     fake = Fake(COSTS)
     code, out = _run_cli(tmp_path, fake, floor=floor)
     assert code == 1 and not out.exists()
