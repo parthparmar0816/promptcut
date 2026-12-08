@@ -273,3 +273,14 @@ def test_cli_rejects_a_monthly_volume_that_cannot_be_a_volume(
 def test_cli_rejects_a_negative_budget(tmp_path: Path) -> None:
     code, out = _run_cli(tmp_path, Fake(COSTS), budget_usd=-1.0)
     assert code == 1 and not out.exists()
+
+
+@pytest.mark.parametrize("ceiling", [0, -1.0, float("nan")])
+def test_cli_rejects_a_latency_ceiling_that_could_only_exclude_everything(
+    tmp_path: Path, ceiling: float
+) -> None:
+    # A NaN ceiling fails every comparison and reported "the latency ceiling of nan ms".
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake, latency_ceiling_ms=ceiling)
+    assert code == 1 and not out.exists()
+    assert fake.models == []

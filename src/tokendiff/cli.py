@@ -45,20 +45,23 @@ class _Config(BaseModel):
     """Per-client run configuration, read from a YAML or JSON file.
 
     Unknown keys are refused rather than ignored, so a mistyped key is a loud failure instead
-    of a silently defaulted run, and the numbers that decide whether a candidate passes are
-    bounded rather than trusted.
+    of a silently defaulted run.
+
+    The numbers that decide whether a candidate passes are bounded rather than trusted, since
+    a config file can hold anything YAML or JSON will parse, ``NaN`` included, and ``NaN``
+    fails every comparison it is put to. The bounds on ``floor`` duplicate a check ``search``
+    already makes before any spend: they only fail earlier and name the offending config field
+    rather than the search parameter. The bounds on ``budget_usd``, ``monthly_calls`` and
+    ``latency_ceiling_ms`` are the only guard those three values have anywhere.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     models: list[str] = Field(default_factory=list)
-    # A config file can hold anything, NaN included, and these bounds are what stop it: a
-    # floor at or below 0 passes every candidate, and NaN fails every comparison, so both
-    # would report a false pass rather than a loud refusal.
     floor: float = Field(default=0.98, gt=0, le=1)
     budget_usd: float = Field(default=10.0, ge=0)
     seed: int = 0
-    latency_ceiling_ms: float | None = None
+    latency_ceiling_ms: float | None = Field(default=None, gt=0)
     param_grid: dict[str, list[Any]] = Field(default_factory=dict)
     prompt_variants: dict[str, str] = Field(default_factory=dict)
     mapping: Mapping | None = None
