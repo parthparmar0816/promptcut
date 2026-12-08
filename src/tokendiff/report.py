@@ -165,10 +165,20 @@ def _why_none_passed(
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
-        A sentence naming the gate that actually bit. A candidate excluded only for latency
-        held accuracy comfortably, and the ceiling is the client's own to relax, so blaming
-        accuracy there would send them to fix something that is not broken.
+        A sentence naming the gate that actually bit, or saying that nothing was measured at
+        all when the budget stopped the search before the first candidate ran. A candidate
+        excluded only for latency held accuracy comfortably, and the ceiling is the client's
+        own to relax, so blaming accuracy there would send them to fix something that is not
+        broken; reporting the outcome of a measurement that never happened would be worse
+        still, since there is no result to describe.
     """
+    if not searched:
+        return (
+            "<strong>No candidate was tried at all.</strong> The budget did not cover a single "
+            "candidate run after the control, so nothing was measured and this run supports no "
+            "conclusion about accuracy in either direction. Raise <code>budget_usd</code> and "
+            "run again."
+        )
     gates = {_failed_gate(r, floor_accuracy, ceiling) for r in searched}
     if ceiling is not None and gates == {"latency"}:
         return (
@@ -252,10 +262,14 @@ def _headline(
             why = _why_none_passed(outcome.searched, floor_accuracy, ceiling)
         else:
             why = _why_the_holdout_lost(outcome.holdout, floor_accuracy, ceiling)
-        parts.append(
-            f"<p>{why} This run recommends no change, and the closest candidate in the table "
-            "below is not a recommendation.</p>"
+        # With nothing searched there is no candidate in the table for that tail to point at.
+        tail = (
+            " This run recommends no change, and the closest candidate in the table below is "
+            "not a recommendation."
+            if outcome.searched
+            else ""
         )
+        parts.append(f"<p>{why}{tail}</p>")
     else:
         parts.append(
             f'<p class="big">Recommended: <code>{_esc(recommended.candidate.candidate_id)}</code>'

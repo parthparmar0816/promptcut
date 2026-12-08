@@ -382,3 +382,15 @@ def test_failing_the_search_and_having_a_gate_to_name_are_the_same_thing(
     result = _result("c", 70, cost_usd=0.1, differing=differing, latency_ms=latency_ms)
     failed = not _passes(result, 0.882, ceiling)
     assert failed == (_failed_gate(result, 0.882, ceiling) != "neither")
+
+
+def test_a_budget_stop_before_the_first_candidate_claims_no_measurement(
+    tmp_path: Path,
+) -> None:
+    nothing_tried = SearchOutcome(CONTROL, [], None, None, 0.70, "budget")
+    html = _render(tmp_path, nothing_tried)
+    assert "No candidate was tried at all" in html
+    assert "supports no conclusion about accuracy" in html
+    # The outcome of a measurement that never happened, and a table row that does not exist.
+    assert "No configuration held the accuracy floor during the search" not in html
+    assert "the closest candidate in the table below" not in html
