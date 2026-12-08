@@ -263,6 +263,7 @@ def _run(args: argparse.Namespace, runner: Callable[[list[str], Path], str]) -> 
             out=Path(args.out),
             floor=config.floor,
             spec=spec,
+            spec_was_inferred=config.field_rules is None,
             latency_ceiling_ms=config.latency_ceiling_ms,
             undeclared_fields=undeclared,
             dropped_variants=dropped,

@@ -426,20 +426,31 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
             "change. Replaying it would have cost money to measure the same prompt twice.</p>"
         )
     else:
-        variants = "<p>No prompt variant was dropped; every one was replayed.</p>"
+        variants = "<p>No prompt variant was dropped as a duplicate.</p>"
     return (
         "<h2>What this run covered</h2>\n"
         f"<table>{body}</table>\n"
         '<p class="note">Errored records are ones whose production call failed in your own '
         "logs. They were never replayed or scored, so they are not a regression this run "
-        "caused — but they are part of the month's traffic, which is why the count is "
-        "here.</p>\n"
+        "caused — but they are part of your traffic, which is why the count is here.</p>\n"
         f"{variants}"
     )
 
 
-def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str]) -> str:
-    """Render the comparison rules, leading with the two that can hide a regression."""
+def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str], inferred: bool) -> str:
+    """Render the comparison rules, leading with the two that can hide a regression.
+
+    Args:
+        spec: The rules the run scored with.
+        undeclared: Fields seen in the baseline outputs that the spec does not declare.
+        inferred: Whether tokendiff guessed these rules from the data rather than being told
+            them. An inferred spec declares every field it saw by construction, so calling it
+            "declared" would be a hollow reassurance about a guess.
+
+    Returns:
+        The comparison-rules section: the ignored fields and the undeclared fields first,
+        because those are the two lists where a regression can hide, then every rule in force.
+    """
     ignored = sorted(f for f, rule in spec.rules.items() if rule is FieldRule.IGNORE)
     parts = ["<h2>How outputs were compared</h2>"]
     if ignored:
@@ -462,9 +473,16 @@ def _comparison_rules(spec: FieldSpec, undeclared: Sequence[str]) -> str:
             "opinion decides whether it matched rather than an exact comparison. A mistyped "
             "key in the specification looks exactly like this.</p></div>"
         )
+    elif inferred:
+        parts.append(
+            '<p>These rules were <strong>inferred from your baseline outputs</strong>, not '
+            "declared by you. Every field that appears in the outputs therefore has a rule, "
+            "but tokendiff guessed which rule. Check the table below: an inferred rule is the "
+            "cheapest thing in this report to get wrong.</p>"
+        )
     else:
         parts.append(
-            "<p>Every field seen in the baseline outputs is declared in the specification.</p>"
+            "<p>Every field seen in the baseline outputs is declared in your specification.</p>"
         )
     header = '<tr><th>Field</th><th>Rule</th><th class="num">Tolerance</th></tr>'
     rows = "".join(
@@ -524,9 +542,9 @@ def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None)
         "<h2>What differed</h2>\n"
         "<p>You adjudicate these, not us. We never overrule a flagged difference on your "
         "behalf, because only you know which differences matter.</p>\n"
-        '<p class="note">tokendiff records which fields differed, never their values, so no '
-        "output text from your traffic appears in this file. Look the record ids up in your "
-        "own logs to see the pairs.</p>\n"
+        '<p class="note">tokendiff records which fields differed, never what they contained, '
+        "so none of your model's output text appears in this file. The record ids are the ones "
+        "from your own log, so you can look each pair up there.</p>\n"
         f"{body}"
     )
 
@@ -538,6 +556,7 @@ def render(
     out: Path,
     floor: float,
     spec: FieldSpec,
+    spec_was_inferred: bool = False,
     latency_ceiling_ms: float | None = None,
     undeclared_fields: Sequence[str] = (),
     dropped_variants: Sequence[str] = (),
@@ -562,6 +581,8 @@ def render(
             Shown beside the control's accuracy, since neither number means anything alone.
         spec: The comparison rules the run used. Every field ruled ``ignore``, and every field
             the spec does not declare, is listed where a human will see it.
+        spec_was_inferred: Whether ``spec`` was guessed from the data rather than supplied, so
+            the report does not describe a guess as something the client declared.
         latency_ceiling_ms: The median latency a candidate could not exceed, or None. Used to
             render the same verdict the search itself reached.
         undeclared_fields: Fields seen in the baseline outputs that ``spec`` does not declare,
@@ -580,7 +601,7 @@ def render(
             _headline(outcome, floor, floor_accuracy, latency_ceiling_ms),
             _projection(outcome, monthly_calls),
             _candidate_table(outcome, floor_accuracy, latency_ceiling_ms),
-            _comparison_rules(spec, undeclared_fields),
+            _comparison_rules(spec, undeclared_fields, spec_was_inferred),
             _run_facts(outcome, errored_records, dropped_variants),
             _diffs(outcome, floor_accuracy, latency_ceiling_ms),
         ]

@@ -98,8 +98,9 @@ non-zero exit** — there is no such thing as a partial report.
   judge's opinion; a mistyped key looks exactly like that.
 - **You adjudicate the diffs.** Only you know which differences matter.
 
-The report contains field *names*, never field values, so no output text from your traffic
-appears in it.
+The report contains field *names* and record ids — never what the fields contained — so none
+of your model's output text appears in it. A mapped `record_id` is a column from your own log,
+so you can look each pair up there.
 
 ## Status
 

@@ -240,3 +240,11 @@ def test_cli_warns_that_an_earlier_report_was_not_updated(
     assert code == 1
     assert out.read_text(encoding="utf-8") == "yesterday's results"  # not silently deleted
     assert "from an earlier run" in capsys.readouterr().err
+
+
+def test_cli_says_the_spec_was_inferred_when_the_config_declares_no_rules(
+    tmp_path: Path,
+) -> None:
+    code, out = _run_cli(tmp_path, Fake(COSTS))
+    assert code == 0
+    assert "inferred from your baseline outputs" in out.read_text(encoding="utf-8")

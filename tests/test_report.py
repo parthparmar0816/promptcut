@@ -72,6 +72,7 @@ def _render(
     floor: float = 0.98,
     latency_ceiling_ms: float | None = None,
     spec: FieldSpec = SPEC,
+    spec_was_inferred: bool = False,
     undeclared_fields: Sequence[str] = (),
     dropped_variants: Sequence[str] = (),
     errored_records: int = 0,
@@ -85,6 +86,7 @@ def _render(
             floor=floor,
             latency_ceiling_ms=latency_ceiling_ms,
             spec=spec,
+            spec_was_inferred=spec_was_inferred,
             undeclared_fields=undeclared_fields,
             dropped_variants=dropped_variants,
             errored_records=errored_records,
@@ -302,3 +304,19 @@ def test_the_floor_equation_shows_the_floor_it_actually_used(tmp_path: Path) -> 
 def test_nothing_partial_is_left_beside_the_published_report(tmp_path: Path) -> None:
     _render(tmp_path, PASSING)
     assert [path.name for path in tmp_path.iterdir()] == ["report.html"]
+
+
+def test_an_inferred_spec_is_not_described_as_something_the_client_declared(
+    tmp_path: Path,
+) -> None:
+    guessed = _render(tmp_path, PASSING, spec_was_inferred=True)
+    assert "inferred from your baseline outputs" in guessed
+    assert "declared in your specification" not in guessed
+    assert "declared in your specification" in _render(tmp_path, PASSING)
+
+
+def test_a_budget_stop_does_not_claim_every_variant_was_replayed(tmp_path: Path) -> None:
+    stopped = SearchOutcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "budget")
+    html = _render(tmp_path, stopped)
+    assert "the budget stopped the search" in html
+    assert "every one was replayed" not in html
