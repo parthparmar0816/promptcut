@@ -39,8 +39,7 @@ def _result(
     )
 
 
-# Control: 70 records at $0.010000 a call, accuracy 0.90. Holdout: 30 records at $0.002000 a
-# call, accuracy 0.90. Comparing totals instead would invent a 91.4% saving from the split.
+# 70 records at $0.010000 a call against 30 at $0.002000: comparing totals invents 91.4%.
 CONTROL = _result("control", 70, cost_usd=0.70, differing=7, latency_ms=200.0)
 SEARCHED = _result(
     "cheap", 70, cost_usd=0.14, differing=7, latency_ms=120.0, failed_fields=["answer"]
@@ -115,6 +114,8 @@ def test_saving_is_computed_per_call_not_from_partition_totals(tmp_path: Path) -
     assert "80.0%" in html  # ($0.010000 - $0.002000) / $0.010000
     assert "91.4" not in html  # ($0.70 - $0.06) / $0.70, the split ratio in disguise
     assert "$0.010000" in html and "$0.002000" in html
+    for total in ("$0.700000", "$0.140000", "$0.060000"):
+        assert total not in html  # a run total rendered where a per-call rate belongs
 
 
 def test_equal_cost_per_call_reports_no_saving(tmp_path: Path) -> None:
@@ -190,8 +191,7 @@ def test_report_names_dropped_prompt_variants(tmp_path: Path) -> None:
 
 def test_report_states_the_errored_record_count(tmp_path: Path) -> None:
     html = _render(tmp_path, PASSING, errored_records=4)
-    assert "4" in html
-    assert "errored" in html.lower() and "excluded from scoring" in html.lower()
+    assert "Records excluded from scoring (errored)</th><td>4</td>" in html
 
 
 def test_candidate_over_the_latency_ceiling_is_marked_failed(tmp_path: Path) -> None:
@@ -320,3 +320,39 @@ def test_a_budget_stop_does_not_claim_every_variant_was_replayed(tmp_path: Path)
     html = _render(tmp_path, stopped)
     assert "the budget stopped the search" in html
     assert "every one was replayed" not in html
+
+
+EVIL = '<script>alert("x")</script>'
+
+
+def _hostile_result(records: int) -> CandidateResult:
+    """Build a result whose candidate id, model, record ids and failed fields are all hostile."""
+    candidate = Candidate(EVIL, EVIL, "Prompt", {})
+    scores = [RecordScore(EVIL, False, [EVIL])] + [
+        RecordScore(f"r{i:03d}", True, []) for i in range(records - 1)
+    ]
+    return CandidateResult.from_scores(candidate, scores, cost_usd=0.1, latency_p50_ms=100.0)
+
+
+def test_every_interpolated_value_is_escaped(tmp_path: Path) -> None:
+    # The control's id and model come from the client's call definition, so they are hostile
+    # input too, not ours.
+    control = _hostile_result(10)
+    result = _hostile_result(10)
+    spec = FieldSpec({EVIL: FieldRule.IGNORE}, {}, set())
+    recommended = SearchOutcome(control, [result], result, result, 0.9, "exhausted")
+    html = _render(
+        tmp_path,
+        recommended,
+        spec=spec,
+        undeclared_fields=[EVIL],
+        dropped_variants=[EVIL],
+    )
+    # Covers candidate_id, model, record_id, failed_fields, rule keys, undeclared and dropped.
+    assert EVIL not in html and "&lt;script&gt;" in html
+
+
+def test_the_holdout_failure_sentence_escapes_its_candidate_id(tmp_path: Path) -> None:
+    result = _hostile_result(10)
+    lost = SearchOutcome(CONTROL, [result], None, result, 0.9, "exhausted")
+    assert EVIL not in _render(tmp_path, lost)
