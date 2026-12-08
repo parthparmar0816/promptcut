@@ -267,3 +267,33 @@ def test_no_candidate_qualified_names_which_of_the_two_reasons_it_was(tmp_path: 
     assert "none earned a re-score" in _render(tmp_path, NOTHING_QUALIFIED)
     lost = _render(tmp_path, LOST_THE_HOLDOUT)
     assert "winner's curse" in lost and "50.0%" in lost
+
+
+def test_a_latency_only_exclusion_does_not_blame_accuracy(tmp_path: Path) -> None:
+    # 94.3% clears the 88.2% floor comfortably; only the 1,500 ms ceiling excluded it.
+    slow = _result("c4", 70, cost_usd=0.14, differing=4, latency_ms=1900.0)
+    outcome = SearchOutcome(CONTROL, [slow], None, None, 0.84, "exhausted")
+    html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
+    assert "held the accuracy floor" in html and "1,500 ms" in html
+    assert "Accuracy is not the problem" in html
+    assert "No configuration held the accuracy floor during the search" not in html
+
+
+def test_a_holdout_excluded_only_on_latency_is_not_called_a_winners_curse(
+    tmp_path: Path,
+) -> None:
+    slow = _result("c4", 30, cost_usd=0.06, differing=2, latency_ms=1900.0)
+    outcome = SearchOutcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
+    html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
+    assert "winner's curse" not in html
+    assert "excluded only for its median latency of 1,900 ms" in html
+    assert "Accuracy is not the problem here" in html
+
+
+def test_a_genuine_accuracy_loss_on_the_holdout_is_still_named_as_one(tmp_path: Path) -> None:
+    assert "winner's curse" in _render(tmp_path, LOST_THE_HOLDOUT, latency_ceiling_ms=1500.0)
+
+
+def test_the_floor_equation_shows_the_floor_it_actually_used(tmp_path: Path) -> None:
+    # 0.995 formatted to two places would print "x 0.99", an equation that does not reconcile.
+    assert "× 0.995" in _render(tmp_path, PASSING, floor=0.995)

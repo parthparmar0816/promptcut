@@ -111,32 +111,145 @@ def _labelled(outcome: SearchOutcome) -> list[tuple[str, CandidateResult]]:
 
 
 def _verdict(result: CandidateResult, floor_accuracy: float, ceiling: float | None) -> str:
-    """Render a candidate's pass or fail, using the search's own predicate so the two agree."""
+    """Render a candidate's pass or fail.
+
+    Args:
+        result: The run to judge.
+        floor_accuracy: The already-multiplied floor, ``control.accuracy * floor``.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        A span reading pass or fail, decided by the search's own predicate so that the table
+        and the search can never disagree about who qualified.
+    """
     if _passes(result, floor_accuracy, ceiling):
         return '<span class="pass">pass</span>'
     return '<span class="fail">fail</span>'
 
 
-def _headline(outcome: SearchOutcome, floor: float, floor_accuracy: float) -> str:
-    """Render the recommendation, or its explicit absence, beside the floor it had to clear."""
+def _failed_gate(result: CandidateResult, floor_accuracy: float, ceiling: float | None) -> str:
+    """Name which of the two gates a result did not clear.
+
+    Args:
+        result: The run to examine.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        "accuracy", "latency", "both", or "neither" when it cleared both. The two conditions
+        restate the halves of ``_passes`` because the report has to say *which* one bit, and a
+        headline that blames accuracy for a latency exclusion sends a client to fix the wrong
+        thing. "latency" is only ever returned when a ceiling was set.
+    """
+    accuracy_ok = result.accuracy >= floor_accuracy
+    latency_ok = ceiling is None or result.latency_p50_ms <= ceiling
+    if accuracy_ok and latency_ok:
+        return "neither"
+    if accuracy_ok:
+        return "latency"
+    if latency_ok:
+        return "accuracy"
+    return "both"
+
+
+def _why_none_passed(
+    searched: list[CandidateResult], floor_accuracy: float, ceiling: float | None
+) -> str:
+    """Explain why the search produced nothing to re-score.
+
+    Args:
+        searched: Every candidate the search ran.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        A sentence naming the gate that actually bit. A candidate excluded only for latency
+        held accuracy comfortably, and the ceiling is the client's own to relax, so blaming
+        accuracy there would send them to fix something that is not broken.
+    """
+    gates = {_failed_gate(r, floor_accuracy, ceiling) for r in searched}
+    if ceiling is not None and gates == {"latency"}:
+        return (
+            "Every configuration tried held the accuracy floor, and each was excluded only for "
+            f"exceeding the latency ceiling of {ceiling:,.0f} ms. Accuracy is not the problem "
+            "here: the ceiling is one you set, and relaxing it may be all this needs."
+        )
+    if ceiling is not None and "latency" in gates:
+        return (
+            "No configuration cleared both gates during the search. Some held the accuracy "
+            f"floor and were excluded for exceeding the latency ceiling of {ceiling:,.0f} ms; "
+            "the table below gives each candidate's accuracy and latency separately."
+        )
+    return (
+        "No configuration held the accuracy floor during the search, so none earned a re-score "
+        "on the held-out records."
+    )
+
+
+def _why_the_holdout_lost(
+    holdout: CandidateResult, floor_accuracy: float, ceiling: float | None
+) -> str:
+    """Explain why the search's winner did not survive its holdout re-score.
+
+    Args:
+        holdout: The winner's holdout result, which did not qualify.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        A sentence naming the gate that bit on the holdout. The winner's curse is only named
+        when accuracy was what fell; a holdout that cleared the floor and merely ran slow is a
+        latency exclusion, and calling that a curse would be a false diagnosis.
+    """
+    name = f"<code>{_esc(holdout.candidate.candidate_id)}</code>"
+    gate = _failed_gate(holdout, floor_accuracy, ceiling)
+    if ceiling is not None and gate == "latency":
+        return (
+            f"{name} held the accuracy floor on the held-out records "
+            f"({_pct(holdout.accuracy)}), and was excluded only for its median latency of "
+            f"{holdout.latency_p50_ms:,.0f} ms against your ceiling of {ceiling:,.0f} ms. "
+            "Accuracy is not the problem here: the ceiling is one you set."
+        )
+    if gate == "accuracy":
+        return (
+            f"{name} held the floor during the search, then scored "
+            f"{_pct(holdout.accuracy)} on held-out records it had never seen, below the floor. "
+            "That gap is the winner's curse the holdout exists to catch, and it is reported as "
+            "a failure rather than a recommendation."
+        )
+    return (
+        f"{name} held the floor during the search, then did not qualify on held-out records it "
+        f"had never seen: {_pct(holdout.accuracy)} accuracy at "
+        f"{holdout.latency_p50_ms:,.0f} ms median latency. The table below gives both against "
+        "the floor and the ceiling."
+    )
+
+
+def _headline(
+    outcome: SearchOutcome, floor: float, floor_accuracy: float, ceiling: float | None
+) -> str:
+    """Render the recommendation, or its explicit absence, beside the floor it had to clear.
+
+    Args:
+        outcome: What the search measured.
+        floor: The share of the control's accuracy a candidate had to hold.
+        floor_accuracy: The already-multiplied floor.
+        ceiling: The median latency a candidate may not exceed, or None.
+
+    Returns:
+        The headline block: the recommendation or an explicit "No candidate qualified" with
+        the reason that actually applied, and the control's accuracy beside the effective
+        floor, since neither number means anything without the other.
+    """
     control = outcome.control
     parts = ['<div class="headline">']
     recommended = outcome.recommended
     if recommended is None:
         parts.append('<p class="big">No candidate qualified.</p>')
         if outcome.holdout is None:
-            why = (
-                "No configuration held the accuracy floor during the search, so none earned a "
-                "re-score on the held-out records."
-            )
+            why = _why_none_passed(outcome.searched, floor_accuracy, ceiling)
         else:
-            why = (
-                f"<code>{_esc(outcome.holdout.candidate.candidate_id)}</code> held the floor "
-                "during the search, then scored "
-                f"{_pct(outcome.holdout.accuracy)} on held-out records it had never seen. "
-                "That gap is the winner's curse the holdout exists to catch, and it is "
-                "reported as a failure rather than a recommendation."
-            )
+            why = _why_the_holdout_lost(outcome.holdout, floor_accuracy, ceiling)
         parts.append(
             f"<p>{why} This run recommends no change, and the closest candidate in the table "
             "below is not a recommendation.</p>"
@@ -158,7 +271,7 @@ def _headline(outcome: SearchOutcome, floor: float, floor_accuracy: float) -> st
     parts.append(
         f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
         f"{len(control.scores)} records. Effective floor "
-        f"<strong>{_pct(floor_accuracy)}</strong> = {_pct(control.accuracy)} × {floor:.2f}.</p>"
+        f"<strong>{_pct(floor_accuracy)}</strong> = {_pct(control.accuracy)} × {floor:g}.</p>"
     )
     parts.append(
         '<p class="note">The floor is relative, never absolute. The control is your own '
@@ -463,7 +576,7 @@ def render(
     body = "\n".join(
         [
             "<h1>tokendiff: did this change cost you accuracy?</h1>",
-            _headline(outcome, floor, floor_accuracy),
+            _headline(outcome, floor, floor_accuracy, latency_ceiling_ms),
             _projection(outcome, monthly_calls),
             _candidate_table(outcome, floor_accuracy, latency_ceiling_ms),
             _comparison_rules(spec, undeclared_fields),
