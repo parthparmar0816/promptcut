@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>promptcut report</title>
+<style>
+body { font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  color: #16181d; background: #fff; margin: 0 auto; padding: 2.5rem 1.5rem; max-width: 62rem; }
+h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+h2 { font-size: 1.15rem; margin: 2.2rem 0 .5rem; border-bottom: 1px solid #e3e5ea;
+  padding-bottom: .3rem; }
+h3 { font-size: 1rem; margin: 1.4rem 0 .3rem; }
+table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .92rem; }
+th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #e3e5ea;
+  vertical-align: top; }
+th { background: #f6f7f9; font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pass { color: #15663a; font-weight: 600; }
+.fail { color: #9a2419; font-weight: 600; }
+.headline { border: 2px solid #16181d; border-radius: 6px; padding: 1rem 1.25rem; }
+.headline p { margin: .4rem 0; }
+.big { font-size: 1.3rem; font-weight: 700; }
+.note { color: #4a4f59; font-size: .88rem; }
+.dateline { color: #4a4f59; font-size: .95rem; margin: -.5rem 0 1.3rem; }
+.warn { background: #fff6e5; border-left: 4px solid #c47d00; padding: .6rem .9rem;
+  margin: .6rem 0; }
+ul { margin: .4rem 0 .4rem 1.3rem; padding: 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>promptcut: did this change cost you accuracy?</h1>
+<p class="dateline">Generated <strong>2026-12-08 09:56 UTC</strong>. Every figure below comes from that single run; nothing here is updated afterwards.</p>
+<div class="headline">
+<p class="big">No candidate qualified.</p>
+<p>No configuration held the accuracy floor during the search, so none earned a re-score on the held-out records. This run recommends no change, and the closest candidate in the table below is not a recommendation.</p>
+<p>Control accuracy <strong>100.0%</strong> over 75 records. Effective floor <strong>98.0%</strong> = 100.0% × 0.98.</p>
+<p class="note">The floor is relative, never absolute. The control is your own unchanged configuration replayed against its own logged outputs, so the gap between its accuracy and 100% is this pipeline's own sampling noise, not a regression. Read the two numbers together: an impressive-looking accuracy means nothing without the floor it was measured against.</p>
+</div>
+<h2>What this saves</h2>
+<p>No candidate qualified, so there is no saving to project. Changing nothing costs nothing.</p>
+<h2>Every configuration this run measured</h2>
+<table><tr><th>Configuration</th><th>Model</th><th class="num">Accuracy</th><th class="num">Records</th><th class="num">Cost per call</th><th class="num">Median latency</th><th>Verdict</th></tr><tr><td><code>control</code> (your unchanged configuration)</td><td><code>ollama:chat:llama3.2:latest</code></td><td class="num">100.0%</td><td class="num">75</td><td class="num">$0.000000</td><td class="num">24,181 ms</td><td>sets the floor</td></tr><tr><td><code>ollama:chat:qwen3:1.7b|identity|01944e101c80</code></td><td><code>ollama:chat:qwen3:1.7b</code></td><td class="num">0.0%</td><td class="num">75</td><td class="num">$0.000000</td><td class="num">27,854 ms</td><td><span class="fail">fail</span></td></tr></table>
+<p class="note">Cost per call is each run's measured total divided by the number of records it scored. The control ran on the search partition and the holdout re-score on the held-out partition, which hold different numbers of records, so only the per-call column is comparable between rows. A verdict is about the records in that row alone: a recommendation has to pass twice, once during the search and again on held-out records it has never seen.</p>
+<h2>How outputs were compared</h2>
+<p>No field was set to <code>ignore</code>; every field was compared.</p>
+<p>These rules were <strong>inferred from your baseline outputs</strong>, not declared by you. Every field that appears in the outputs therefore has a rule, but promptcut guessed which rule. Check the table below: an inferred rule is the cheapest thing in this report to get wrong.</p>
+<h3>Every declared field</h3>
+<table><tr><th>Field</th><th>Rule</th><th class="num">Tolerance</th></tr><tr><td><code>category_description</code></td><td>text</td><td class="num"></td></tr><tr><td><code>category_is_new</code></td><td>exact</td><td class="num"></td></tr><tr><td><code>category_name</code></td><td>exact</td><td class="num"></td></tr><tr><td><code>confidence</code></td><td>numeric</td><td class="num">0.01</td></tr><tr><td><code>fields</code></td><td>exact</td><td class="num"></td></tr><tr><td><code>items</code></td><td>exact</td><td class="num"></td></tr><tr><td><code>summary</code></td><td>text</td><td class="num"></td></tr><tr><td><code>title</code></td><td>exact</td><td class="num"></td></tr></table>
+<h2>What this run covered</h2>
+<table><tr><th>Records scored in the search</th><td>75</td></tr>
+<tr><th>Records held out and re-scored</th><td>none — no candidate qualified for a holdout re-score</td></tr>
+<tr><th>Records excluded from scoring (errored)</th><td>0</td></tr>
+<tr><th>Candidates replayed</th><td>1</td></tr>
+<tr><th>Search ended because</th><td>every candidate was tried</td></tr>
+<tr><th>Total spend for this run</th><td>$0.00</td></tr></table>
+<p class="note">Errored records are ones whose production call failed in your own logs. They were never replayed or scored, so they are not a regression this run caused — but they are part of your traffic, which is why the count is here.</p>
+<p>These prompt variants were <strong>dropped as a duplicate</strong> of an earlier variant and never replayed:</p><ul><li><code>collapse_whitespace</code></li><li><code>drop_examples</code></li></ul><p class="note">A variant is dropped when its text is identical to one already in the list, which is what a mechanical transform does when it has nothing to change. Replaying it would have cost money to measure the same prompt twice.</p>
+<h2>What differed</h2>
+<p>You adjudicate these, not us. We never overrule a flagged difference on your behalf, because only you know which differences matter.</p>
+<p class="note">promptcut records which fields differed, never what they contained, so none of your model's output text appears in this file. The record ids are the ones from your own log, so you can look each pair up there.</p>
+<h3><code>ollama:chat:qwen3:1.7b|identity|01944e101c80</code></h3>
+<p>75 of 75 records differed from the baseline (accuracy 0.0%, <span class="fail">fail</span>). Showing the first 5.</p>
+<table><tr><th>Record</th><th>What differed</th></tr><tr><td><code>doc092</code></td><td>fields that differed: <code>category_description</code>, <code>confidence</code>, <code>fields</code>, <code>summary</code>, <code>title</code></td></tr><tr><td><code>doc067</code></td><td>fields that differed: <code>category_description</code>, <code>confidence</code>, <code>fields</code>, <code>items</code>, <code>summary</code></td></tr><tr><td><code>doc083</code></td><td>fields that differed: <code>confidence</code>, <code>fields</code>, <code>summary</code></td></tr><tr><td><code>doc119</code></td><td>fields that differed: <code>confidence</code>, <code>fields</code>, <code>summary</code></td></tr><tr><td><code>doc010</code></td><td>fields that differed: <code>category_name</code>, <code>confidence</code>, <code>fields</code>, <code>summary</code>, <code>title</code></td></tr></table>
+</body>
+</html>
