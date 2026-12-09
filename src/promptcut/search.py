@@ -72,10 +72,9 @@ def _control_failure_summary(scores: list[RecordScore]) -> str:
         listed = ", ".join(f"{name} ({count} of {total} records)" for name, count in top)
         parts.append(f"The fields that failed most often were {listed}.")
     if unnamed:
-        noun = "record" if unnamed == 1 else "records"
         parts.append(
-            f"{unnamed} {noun} failed with no named field: on those records the two outputs "
-            "were not both JSON objects, so they were compared whole."
+            f"{unnamed} of {total} records failed with no named field: on those records the "
+            "two outputs were not both JSON objects, so no field rule applied."
         )
     return " ".join(parts)
 

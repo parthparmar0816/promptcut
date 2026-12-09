@@ -310,8 +310,11 @@ def test_control_that_cannot_reproduce_its_own_logs_is_refused(tmp_path: Path) -
     with pytest.raises(ControlTooNoisy) as excinfo:
         _search(corpus, fake, [_candidate("a")], spec=text_spec)
     message = str(excinfo.value)
+    search_size = len(corpus.split(HOLDOUT_FRACTION, SEED)[0])
     assert "0.00" in message
-    assert "answer (" in message
+    assert f"answer ({search_size} of {search_size} records)" in message
+    for guess in ("nondeterministic", "free text", "no judge"):
+        assert guess not in message
     # Refused on the control alone; no candidate was paid for.
     assert [model for model, _, _ in fake.runs] == [CONTROL_MODEL]
 
@@ -409,8 +412,7 @@ def test_refusal_names_failing_fields_with_counts_and_no_guessed_cause(
 ) -> None:
     scores = [_failed("r0", "total", "id"), _failed("r1", "total"), _failed("r2", "total")]
     message = _refusal_message(tmp_path, monkeypatch, scores)
-    assert "total (3 of 3 records)" in message
-    assert "id (1 of 3 records)" in message
+    assert "total (3 of 3 records), id (1 of 3 records)" in message
     assert "not both JSON objects" not in message
     for guess in ("nondeterministic", "free text", "no judge"):
         assert guess not in message
@@ -422,8 +424,8 @@ def test_refusal_reports_unnamed_failures_without_naming_a_field(
     scores = [_failed("r0"), _failed("r1"), RecordScore("r2", True, [])]
     message = _refusal_message(tmp_path, monkeypatch, scores)
     assert (
-        "2 records failed with no named field: on those records the two outputs were not "
-        "both JSON objects, so they were compared whole." in message
+        "2 of 3 records failed with no named field: on those records the two outputs were "
+        "not both JSON objects, so no field rule applied." in message
     )
     assert "records)" not in message
 
@@ -434,16 +436,18 @@ def test_refusal_for_a_mixed_control_reports_both_parts(
     scores = [_failed("r0", "total"), _failed("r1"), _failed("r2")]
     message = _refusal_message(tmp_path, monkeypatch, scores)
     assert "total (1 of 3 records)" in message
-    assert "2 records failed with no named field" in message
+    assert "2 of 3 records failed with no named field" in message
 
 
 def test_control_failure_summary_lists_only_the_five_most_frequent_fields() -> None:
-    scores = [_failed(f"r{i}", *[f"f{j}" for j in range(7) if j <= i]) for i in range(7)]
+    names = ["z0", "y1", "x2", "w3", "v4", "u5", "t6"]
+    scores = [_failed(f"r{i}", *names[: 7 - i]) for i in range(7)]
     summary = _control_failure_summary(scores)
-    # f0 fails 7 times down to f6 failing once; f5 and f6 are the two dropped.
-    for kept, count in (("f0", 7), ("f1", 6), ("f2", 5), ("f3", 4), ("f4", 3)):
-        assert f"{kept} ({count} of 7 records)" in summary
-    assert "f5" not in summary and "f6" not in summary
+    # Count order (z0..v4) is the reverse of name order, so a name-only sort keeps the wrong five.
+    assert summary == (
+        "The fields that failed most often were z0 (7 of 7 records), y1 (6 of 7 records), "
+        "x2 (5 of 7 records), w3 (4 of 7 records), v4 (3 of 7 records)."
+    )
 
 
 def test_control_failure_summary_orders_ties_by_field_name() -> None:
