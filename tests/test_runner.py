@@ -123,10 +123,10 @@ def test_any_unexpected_shape_raises(tmp_path: Path, bad: str) -> None:
 
 
 def test_real_promptfoo_output_parses(tmp_path: Path) -> None:
-    # Real promptfoo@latest output (echo provider, no model call), not a hand-built fixture.
+    # Real promptfoo 0.127.0 output (echo provider, no model call), not a hand-built fixture.
     # Regenerate: in an empty dir write promptfooconfig.yaml (prompt "{{logged_output}}",
     # provider "echo", two tests: "first output" and "दूसरा आउटपुट"), then run
-    # `npx promptfoo@latest eval -c promptfooconfig.yaml --output results.json`.
+    # `npx promptfoo@0.127.0 eval -c promptfooconfig.yaml --output results.json`.
     text = (Path(__file__).parent / "fixtures" / "promptfoo_echo_results.json").read_text(
         encoding="utf-8"
     )
