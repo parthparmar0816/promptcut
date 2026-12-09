@@ -78,8 +78,8 @@ def make_document(rng: random.Random, index: int) -> str:
         index: Position in the corpus; seeds a unique reference number.
 
     Returns:
-        A plain-text invoice, receipt, utility bill or delivery note. About one document in
-        three is in Hindi or Gujarati.
+        A plain-text invoice, receipt, utility bill or delivery note. In the committed
+        corpus 60 of 150 (40%) are in Hindi or Gujarati.
     """
     lang = rng.choices(["en", "hi", "gu"], weights=[4, 1, 1])[0]
     kind = KINDS[index % len(KINDS)]
@@ -117,14 +117,13 @@ def inline_refs(node: Any, defs: dict[str, Any]) -> Any:
     return node
 
 
-async def capture(email_ai: Path, out: Path, call_def_out: Path, limit: int) -> None:
+async def capture(email_ai: Path, out: Path, call_def_out: Path) -> None:
     """Run email-ai's real extraction over the generated documents and write the corpus.
 
     Args:
         email_ai: Root of the email-ai checkout, whose ``src`` package is imported.
         out: JSONL file to write.
         call_def_out: Call definition JSON to write.
-        limit: How many documents to run; the full corpus is ``DOCUMENT_COUNT``.
     """
     sys.path.insert(0, str(email_ai))
     helper: Any = importlib.import_module("src.ai.extraction_helper")
@@ -132,7 +131,7 @@ async def capture(email_ai: Path, out: Path, call_def_out: Path, limit: int) -> 
     chat_ollama: Any = importlib.import_module("langchain_ollama").ChatOllama
     llm = chat_ollama(model=LLM_NAME, temperature=temperature, base_url=OLLAMA_URL)
     rng = random.Random(SEED)
-    texts = [make_document(rng, i) for i in range(DOCUMENT_COUNT)][:limit]
+    texts = [make_document(rng, i) for i in range(DOCUMENT_COUNT)]
     prompt = helper.build_extraction_prompt_helper(text=PLACEHOLDER, categories=CATEGORIES)
     raw_schema = importlib.import_module("src.ai.schemas").RecordDraft.model_json_schema()
     schema = inline_refs(raw_schema, raw_schema.get("$defs", {}))
@@ -174,9 +173,8 @@ def main() -> None:
     parser.add_argument("email_ai", type=Path, help="Path to the email-ai checkout.")
     parser.add_argument("out", type=Path, help="JSONL corpus to write.")
     parser.add_argument("--call-def", type=Path, required=True, help="Call definition to write.")
-    parser.add_argument("--limit", type=int, default=DOCUMENT_COUNT, help="Documents to run.")
     args = parser.parse_args()
-    asyncio.run(capture(args.email_ai.resolve(), args.out, args.call_def, args.limit))
+    asyncio.run(capture(args.email_ai.resolve(), args.out, args.call_def))
 
 
 if __name__ == "__main__":
