@@ -260,13 +260,103 @@ def test_a_fully_shown_sample_does_not_claim_records_were_withheld(tmp_path: Pat
     )
 
 
+def _section_rows(html: str, heading: str) -> dict[str, list[str]]:
+    """Return the table after a heading as first-cell text to the text of every cell."""
+    section = html.split(heading, 1)[1]
+    table = section.split("</table>", 1)[0]
+    rows: dict[str, list[str]] = {}
+    for row in re.findall(r"<tr>(.*?)</tr>", table, flags=re.DOTALL):
+        cells = [
+            re.sub(r"<[^>]+>", "", cell)
+            for cell in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, flags=re.DOTALL)
+        ]
+        rows[cells[0]] = cells
+    return rows
+
+
 def test_a_tolerance_is_shown_only_for_a_rule_that_has_one(tmp_path: Path) -> None:
     spec = FieldSpec(
-        {"total": FieldRule.NUMERIC, "status": FieldRule.EXACT}, {"total": 0.01}, set()
+        {"total": FieldRule.NUMERIC, "status": FieldRule.EXACT, "nap": FieldRule.NUMERIC},
+        {"total": 0.25},
+        {"status"},
     )
-    html = _render(tmp_path, PASSING, spec=spec)
-    assert "0.01" in html  # the numeric field's real tolerance
-    assert '<td class="num"></td>' in html  # the exact field's, left blank rather than "0"
+    rows = _section_rows(_render(tmp_path, PASSING, spec=spec), "Every declared field")
+    assert rows["total"] == ["total", "numeric", "0.25"]
+    assert rows["nap"] == ["nap", "numeric", "0"]  # numeric with no tolerance declared: exact
+    assert rows["status"] == ["status", "exact (order significant)", ""]
+
+
+def test_the_holdout_row_carries_its_own_label_records_and_figures(tmp_path: Path) -> None:
+    rows = _section_rows(_render(tmp_path, PASSING), "Every configuration this run measured")
+    assert list(rows) == [
+        "Configuration",
+        "control (your unchanged configuration)",
+        "cheap",
+        "cheap (holdout re-score)",
+    ]
+    # Configuration, Model, Accuracy, Records, Cost per call, Median latency, Verdict.
+    assert rows["control (your unchanged configuration)"][1:] == [
+        "openai:control", "90.0%", "70", "$0.010000", "200 ms", "sets the floor"
+    ]
+    assert rows["cheap"][1:] == [
+        "openai:cheap", "90.0%", "70", "$0.002000", "120 ms", "pass"
+    ]
+    assert rows["cheap (holdout re-score)"][1:] == [
+        "openai:cheap", "90.0%", "30", "$0.002000", "120 ms", "pass"
+    ]
+
+
+def test_a_failing_holdout_row_is_labelled_and_marked_fail(tmp_path: Path) -> None:
+    rows = _section_rows(
+        _render(tmp_path, LOST_THE_HOLDOUT), "Every configuration this run measured"
+    )
+    assert rows["cheap (holdout re-score)"][1:] == [
+        "openai:cheap", "50.0%", "30", "$0.002000", "120 ms", "fail"
+    ]
+
+
+def test_the_run_facts_count_the_held_out_records_or_say_none(tmp_path: Path) -> None:
+    facts = "What this run covered"
+    held = "Records held out and re-scored"
+    assert _section_rows(_render(tmp_path, PASSING), facts)[held][1] == "30"
+    assert _section_rows(_render(tmp_path, LOST_THE_HOLDOUT), facts)[held][1] == "30"
+    none = _section_rows(_render(tmp_path, NOTHING_QUALIFIED), facts)[held][1]
+    assert none.startswith("none")
+    assert _section_rows(_render(tmp_path, PASSING), facts)[
+        "Records scored in the search"
+    ][1] == "70"
+
+
+def test_the_recommendation_discloses_the_holdout_interval_and_the_different_records(
+    tmp_path: Path,
+) -> None:
+    html = _render(tmp_path, PASSING, floor=0.98)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    # 27 of 30: the Wilson 95% interval, computed independently of the code under test.
+    assert "Held-out accuracy 90.0% (27 of 30 records)" in text
+    assert "binomial 95% interval of 74.4% to 96.5%" in text
+    assert "measured on 70 different records, which do not overlap the held-out ones" in text
+    assert "not a like-for-like comparison" in text
+    # (96.5 - 74.4) / 2 = 11 points: what a holdout this size can resolve, and what it cannot.
+    assert "A holdout of 30 records can only tell accuracies apart that differ by roughly" in text
+    assert "roughly 11 percentage points either way" in text
+    assert "it cannot show the candidate sits at or above the floor unless that bound does" in text
+    # The lower bound, 74.4%, is under the 88.2% floor, and the report says so.
+    assert "lower bound (74.4%) is below the effective floor (88.2%)" in text
+
+
+def test_no_lower_bound_warning_when_the_interval_clears_the_floor(tmp_path: Path) -> None:
+    big_control = _result("control", 2000, cost_usd=20.0, differing=200)
+    big_holdout = _result("cheap", 2000, cost_usd=4.0, differing=200, latency_ms=120.0)
+    outcome = SearchOutcome(big_control, [SEARCHED], big_holdout, big_holdout, 24.0, "exhausted")
+    text = re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98))
+    assert "binomial 95% interval of 88.6% to 91.2%" in text
+    assert "88.2%" in text and "below the effective floor" not in text  # 88.6% clears 88.2%
+
+
+def test_the_disclosure_is_absent_when_nothing_is_recommended(tmp_path: Path) -> None:
+    for outcome in (NOTHING_QUALIFIED, LOST_THE_HOLDOUT):
+        assert "binomial 95% interval" not in _render(tmp_path, outcome)
 
 
 def test_no_candidate_qualified_names_which_of_the_two_reasons_it_was(tmp_path: Path) -> None:

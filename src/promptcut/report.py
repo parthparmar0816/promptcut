@@ -14,6 +14,7 @@ a ``<script>`` can arrive from.
 """
 
 import html
+import math
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -240,6 +241,70 @@ def _why_the_holdout_lost(
     )
 
 
+_Z_95 = 1.959964
+"""The normal quantile for a two-sided 95% interval."""
+
+
+def _wilson_interval(correct: int, total: int) -> tuple[float, float]:
+    """Return the 95% Wilson score interval for a binomial proportion.
+
+    Args:
+        correct: Records reproduced.
+        total: Records scored; at least one.
+
+    Returns:
+        The lower and upper bounds as fractions. Wilson rather than the textbook normal
+        interval, which collapses to zero width at 0% or 100% and so would claim certainty
+        from a holdout that happened to pass every record.
+    """
+    p = correct / total
+    z2 = _Z_95**2
+    centre = (p + z2 / (2 * total)) / (1 + z2 / total)
+    half = _Z_95 * math.sqrt(p * (1 - p) / total + z2 / (4 * total**2)) / (1 + z2 / total)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def _holdout_disclosure(
+    control: CandidateResult, holdout: CandidateResult, floor_accuracy: float
+) -> str:
+    """Say what the holdout's accuracy can and cannot establish against the floor.
+
+    Args:
+        control: The control, measured on the search partition.
+        holdout: The recommendation's result on the held-out partition.
+        floor_accuracy: The already-multiplied floor.
+
+    Returns:
+        The holdout accuracy with its 95% interval, the statement that the control's accuracy
+        came from different records, and a warning when the interval's lower bound falls below
+        the effective floor. The warning never changes the verdict: it is the reader's to
+        weigh, not ours to withhold the result over.
+    """
+    total = len(holdout.scores)
+    correct = sum(s.equivalent for s in holdout.scores)
+    low, high = _wilson_interval(correct, total)
+    parts = [
+        f"<p>Held-out accuracy <strong>{_pct(holdout.accuracy)}</strong> ({correct} of {total} "
+        f"records), with a binomial 95% interval of {_pct(low)} to {_pct(high)}. The control's "
+        f"{_pct(control.accuracy)} was measured on {len(control.scores)} different records, "
+        "which do not overlap the held-out ones, so the two percentages are <strong>not a "
+        "like-for-like comparison</strong>.</p>",
+        f'<p class="note">A holdout of {total} records can only tell accuracies apart that '
+        f"differ by roughly {(high - low) / 2 * 100:.0f} percentage points either way. It "
+        "can establish only that accuracy is probably no lower than the interval's lower "
+        "bound, so it cannot show the candidate sits at or above the floor unless that bound "
+        "does. The floor itself is a fraction of a control accuracy that was measured on a sample "
+        "too.</p>",
+    ]
+    if low < floor_accuracy:
+        parts.append(
+            f'<p class="warn"><strong>The interval\'s lower bound ({_pct(low)}) is below the '
+            f"effective floor ({_pct(floor_accuracy)}).</strong> On these {total} held-out "
+            "records alone, a true accuracy under the floor cannot be ruled out.</p>"
+        )
+    return "\n".join(parts)
+
+
 def _headline(
     outcome: SearchOutcome, floor: float, floor_accuracy: float, ceiling: float | None
 ) -> str:
@@ -283,10 +348,10 @@ def _headline(
             f"{len(recommended.scores)} held-out records that the search never touched.</p>"
         )
         parts.append(
-            f"<p>Accuracy {_pct(recommended.accuracy)} against the control's "
-            f"{_pct(control.accuracy)}. Median latency "
-            f"{recommended.latency_p50_ms:,g} ms against {control.latency_p50_ms:,g} ms.</p>"
+            f"<p>Median latency {recommended.latency_p50_ms:,g} ms against the control's "
+            f"{control.latency_p50_ms:,g} ms.</p>"
         )
+        parts.append(_holdout_disclosure(control, recommended, floor_accuracy))
     parts.append(
         f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
         f"{len(control.scores)} records. Effective floor "
