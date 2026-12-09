@@ -146,12 +146,15 @@ class SearchOutcome:
     stopped_reason: str
 
     def __post_init__(self) -> None:
-        """Reject a holdout score with no paired control, or a paired control with no score.
+        """Reject an outcome whose holdout, paired control and recommendation disagree.
 
         Raises:
-            ValueError: If exactly one of the two is present. A holdout accuracy whose floor
-                was measured on other records is the comparison this pairing exists to
-                remove, and nothing downstream should have to decide what to do with one.
+            ValueError: If a recommendation is present without the holdout it came from, or
+                if exactly one of the holdout and its paired control is present. A
+                recommendation is the holdout result that earned it, and a holdout accuracy
+                whose floor was measured on other records is the comparison this pairing
+                exists to remove; nothing downstream should have to decide what to do with
+                either.
         """
         if self.recommended is not None and self.holdout is None:
             raise ValueError(

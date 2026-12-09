@@ -159,6 +159,17 @@ Listed because you should know the failure rate, not only the result.
   it. The old wording blamed the candidate's luck — a false diagnosis the
   function's own docstring warned against. Verified end to end: 80% on both
   partitions, failed, blamed. Now the two cases are told apart.
+- **The fix for the first false sentence was itself narrowed, not closed.** I
+  made the disagreement counts divide by the matched records but went on
+  printing the control's accuracy over *all* its own records against the words
+  "the same N records". Where the control covers more records than the holdout,
+  that sentence was false again. Caught by re-review; both figures are now
+  computed over the matched set.
+- **And the fix for the second one misdiagnosed a smaller case.** I told the
+  two apart by asking whether the candidate's accuracy dropped at all, so a
+  two-point slip under a thirty-nine-point rise in the floor was still blamed
+  on the candidate. The test is now whether it would have cleared the floor its
+  own search partition set.
 - **My first mutation run tested my own changes, not the rule.** Six mutants,
   all killed, and I reported that as proof. The reviewer found four more that
   survived — the holdout's latency gate, the searched rows' floor, the diffs

@@ -573,7 +573,13 @@ def test_a_failed_publish_leaves_no_scratch_file_behind(
     assert list(tmp_path.iterdir()) == []  # neither the report nor the scratch file beside it
 
 
-def _paired(name: str, equivalents: Sequence[bool], *, cost_usd: float = 0.06) -> CandidateResult:
+def _paired(
+    name: str,
+    equivalents: Sequence[bool],
+    *,
+    cost_usd: float = 0.06,
+    latency_ms: float = 120.0,
+) -> CandidateResult:
     """Build a result whose records pass or fail exactly as listed, id by id."""
     return CandidateResult.from_scores(
         _candidate(name),
@@ -582,7 +588,7 @@ def _paired(name: str, equivalents: Sequence[bool], *, cost_usd: float = 0.06) -
             for i, ok in enumerate(equivalents)
         ],
         cost_usd=cost_usd,
-        latency_p50_ms=120.0,
+        latency_p50_ms=latency_ms,
     )
 
 
@@ -676,8 +682,9 @@ def test_a_floor_that_rose_is_not_reported_as_the_winners_curse(tmp_path: Path) 
         noisy_control, [searched], None, holdout, 0.90, "exhausted", perfect_paired
     )
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.95)))
-    assert "no worse than the 80.0% it scored during the search" in text
-    assert "the bar rose from 57.0% to 95.0%" in text
+    assert "scored 80.0% on the held-out records, against 80.0% during the search" in text
+    assert "would have cleared the 57.0% floor its search partition set" in text
+    assert "the bar rose to 95.0%" in text
     assert "This is not the winner's curse" in text
 
 
@@ -745,3 +752,55 @@ def test_the_saving_is_priced_against_the_control_on_the_holdouts_records(
     assert "$0.020000 now against $0.002000 recommended" in text
     assert "saving of 90.0%" in text
     assert "$0.010000 now" not in text
+
+
+def test_a_small_drop_under_a_large_floor_rise_still_names_the_floor(tmp_path: Path) -> None:
+    # The candidate slipped two points; the bar it had to clear rose thirty-nine.
+    searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=["answer"])
+    holdout = _paired("cheap", [True] * 22 + [False] * 3)
+    risen = _paired("control", [True] * 25, cost_usd=0.25)
+    noisy_control = _result("control", 70, cost_usd=0.70, differing=28, latency_ms=200.0)
+    outcome = _outcome(noisy_control, [searched], None, holdout, 0.90, "exhausted", risen)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98)))
+    # 88.0% would have cleared the 58.8% its own partition set; the holdout's floor is 98.0%.
+    assert "scored 88.0% on the held-out records, against 90.0% during the search" in text
+    assert "would have cleared the 58.8% floor its search partition set" in text
+    assert "the bar rose to 98.0%" in text
+    assert "stricter faster than the candidate got worse" in text
+    assert "winner's curse the holdout exists to catch" not in text
+
+
+def test_the_headline_latency_compares_against_the_paired_control(tmp_path: Path) -> None:
+    # Search control 200 ms, paired control 700 ms: the recommendation ran beside the latter.
+    slow_paired = _paired("control", [True] * 27 + [False] * 3, cost_usd=0.30, latency_ms=700.0)
+    outcome = _outcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted", slow_paired)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98)))
+    assert "Median latency 120 ms against the control's 700 ms on the same held-out records" in text
+    assert "against the control's 200 ms" not in text
+
+
+def test_a_single_disagreeing_record_reads_as_one(tmp_path: Path) -> None:
+    control_holdout = _paired("control", [True] * 29 + [False], cost_usd=0.30)
+    holdout = _paired("cheap", [True] * 28 + [False] + [True])
+    outcome = _outcome(
+        CONTROL, [SEARCHED], holdout, holdout, 0.90, "exhausted", control_holdout
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.9)))
+    assert "1 was reproduced by your unchanged configuration but not by the candidate" in text
+    assert "That 1 is the regression this run measured" in text
+    assert "1 were reproduced" not in text and "Those 1 are" not in text
+
+
+def test_a_control_covering_more_records_is_rescored_over_the_matched_ones(
+    tmp_path: Path,
+) -> None:
+    # The control ran 30 records and reproduced 29; over the 10 the holdout covers it got 8.
+    wide_control = _paired(
+        "control", [True] * 8 + [False] * 2 + [True] * 20, cost_usd=0.30
+    )
+    holdout = _paired("cheap", [True] * 10)
+    outcome = _outcome(CONTROL, [SEARCHED], holdout, holdout, 0.90, "exhausted", wide_control)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.5)))
+    # Its own total is 96.7%; quoting that against "the same 10 records" would be false.
+    assert "scored 80.0% on the same 10 records" in text
+    assert "96.7% on the same" not in text

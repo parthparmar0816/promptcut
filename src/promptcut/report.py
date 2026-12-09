@@ -254,16 +254,22 @@ def _why_the_holdout_lost(
             None,
         )
         paired = outcome.control_holdout
-        if searched is not None and paired is not None and holdout.accuracy >= searched.accuracy:
+        # It cleared the bar its own search partition set; only a risen floor excluded it.
+        floor_rose = holdout.accuracy >= floor_accuracy and holdout_floor > floor_accuracy
+        if paired is not None and floor_rose:
+            own = (
+                ""
+                if searched is None
+                else f", against {_pct(searched.accuracy)} during the search"
+            )
             return (
-                f"{name} scored {_pct(holdout.accuracy)} on the held-out records, no worse "
-                f"than the {_pct(searched.accuracy)} it scored during the search. What "
-                "changed is the floor: your unchanged configuration reproduced "
-                f"{_pct(paired.accuracy)} of its own outputs on the held-out records against "
-                f"{_pct(outcome.control.accuracy)} on the search records, so the bar rose "
-                f"from {_pct(floor_accuracy)} to {_pct(holdout_floor)}. This is not the "
-                "winner's curse — the candidate held its score and the comparison got "
-                "stricter."
+                f"{name} scored {_pct(holdout.accuracy)} on the held-out records{own}, which "
+                f"would have cleared the {_pct(floor_accuracy)} floor its search partition "
+                "set. What excluded it is that the floor moved: your unchanged configuration "
+                f"reproduced {_pct(paired.accuracy)} of its own outputs on the held-out "
+                f"records against {_pct(outcome.control.accuracy)} on the search records, so "
+                f"the bar rose to {_pct(holdout_floor)}. This is not the winner's curse — the "
+                "comparison got stricter faster than the candidate got worse."
             )
         return (
             f"{name} held the floor during the search, then scored "
@@ -332,6 +338,16 @@ def _paired_counts(
     return only_control, only_candidate, both, matched
 
 
+def _was(count: int) -> str:
+    """Return the verb agreeing with a record count."""
+    return "was" if count == 1 else "were"
+
+
+def _those(count: int) -> str:
+    """Return the subject and verb naming a record count, agreeing in number."""
+    return "That 1 is" if count == 1 else f"Those {count} are"
+
+
 def _resolution(low: float, high: float) -> str:
     """Describe how far apart two accuracies must be before this interval can tell them apart.
 
@@ -398,7 +414,9 @@ def _holdout_disclosure(
     correct = sum(s.equivalent for s in holdout.scores)
     low, high = _wilson_interval(correct, total)
     only_control, only_candidate, both, matched = _paired_counts(control, holdout)
-    # A record either side failed to reproduce counts against that side's accuracy alone.
+    # Both figures are recomputed over the matched records; the control's own total may cover
+    # records the holdout never ran, and quoting that against "the same N" would be false.
+    control_here = (both + only_control) / matched if matched else 0.0
     behind_pp = (only_control - only_candidate) / matched * 100 if matched else 0.0
     if behind_pp > 0:
         standing = f"{behind_pp:.1f} percentage points behind"
@@ -417,12 +435,12 @@ def _holdout_disclosure(
     parts = [
         f"<p>Held-out accuracy <strong>{_pct(holdout.accuracy)}</strong> ({correct} of {total} "
         f"records), with a binomial 95% interval of {_pct(low)} to {_pct(high)}. Your unchanged "
-        f"configuration scored {_pct(control.accuracy)} on <strong>the same {matched} "
+        f"configuration scored {_pct(control_here)} on <strong>the same {matched} "
         f"records</strong>, so the two percentages are a like-for-like comparison.{unmatched}</p>",
         f"<p>Record by record: both reproduced your logged output on {both}; "
-        f"<strong>{only_control}</strong> were reproduced by your unchanged configuration but "
-        f"not by the candidate; {only_candidate} the other way round. Those "
-        f"{only_control} are the regression this run measured. The candidate is "
+        f"<strong>{only_control}</strong> {_was(only_control)} reproduced by your unchanged "
+        f"configuration but not by the candidate; {only_candidate} the other way round. "
+        f"{_those(only_control)} the regression this run measured. The candidate is "
         f"{standing} your unchanged configuration here, "
         f"which is exactly those two counts against each other ({only_control} against "
         f"{only_candidate} of {matched}); records neither configuration reproduced count "
