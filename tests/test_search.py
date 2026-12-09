@@ -43,6 +43,7 @@ class Plan:
     cost: float = 0.001
     latency: float = 100.0
     holdout_accuracy: float | None = None
+    holdout_latency: float | None = None
 
 
 class Fake:
@@ -63,15 +64,18 @@ class Fake:
         plan = self.plans[model]
         on_holdout = set(rids) <= self.holdout_ids
         accuracy = plan.accuracy
+        latency = plan.latency
         if on_holdout and plan.holdout_accuracy is not None:
             accuracy = plan.holdout_accuracy
+        if on_holdout and plan.holdout_latency is not None:
+            latency = plan.holdout_latency
         correct = round(accuracy * len(rids))
         rows: list[dict[str, Any]] = [
             {
                 "testIdx": i,
                 "response": {"output": BASELINE if i < correct else WRONG},
                 "cost": plan.cost,
-                "latencyMs": plan.latency,
+                "latencyMs": latency,
             }
             for i in range(len(rids))
         ]
@@ -463,8 +467,7 @@ def test_control_failure_summary_is_empty_when_nothing_failed() -> None:
 
 def test_holdout_floor_comes_from_the_control_on_the_holdout_records(tmp_path: Path) -> None:
     corpus = _corpus(tmp_path)
-    # The control reproduces itself perfectly on the search records and only 60% on the
-    # held-out ones. A floor carried over from the search partition would demand 95% there.
+    # Control perfect on the search records, 60% held out; a carried-over floor demands 95%.
     plans = {
         CONTROL_MODEL: Plan(1.0, holdout_accuracy=0.60),
         "openai:a": Plan(1.0, holdout_accuracy=0.60),
@@ -483,16 +486,14 @@ def test_candidate_above_the_search_floor_but_below_the_holdouts_own_is_refused(
     tmp_path: Path,
 ) -> None:
     corpus = _corpus(tmp_path)
-    # The mirror image: a noisy search partition sets a low floor, and the held-out records
-    # show the unchanged pipeline doing far better than the candidate on the same records.
+    # Mirror image: a noisy search partition sets a low floor the held-out records contradict.
     plans = {
         CONTROL_MODEL: Plan(0.60, holdout_accuracy=1.0),
         "openai:a": Plan(0.60, holdout_accuracy=0.80),
     }
     fake = Fake(plans, _holdout_ids(corpus))
     outcome = _search(corpus, fake, [_candidate("a")], floor=0.95)
-    # The search floor was 0.57 and the holdout scored 0.80, so a search-partition floor would
-    # have recommended a candidate the control beat by twenty points on those very records.
+    # A 0.57 search floor would have passed this 0.80 holdout; its own records demand 0.95.
     assert outcome.control.accuracy * 0.95 < 0.80
     assert outcome.holdout is not None
     assert outcome.holdout.accuracy == pytest.approx(0.80)
@@ -554,3 +555,48 @@ def test_outcome_refuses_a_holdout_and_its_control_apart(
             0.0,
             "exhausted",
         )
+
+
+def test_holdout_breaching_the_latency_ceiling_is_not_recommended(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    # Fast enough during the search, too slow on the held-out records at the same accuracy.
+    plans = {
+        CONTROL_MODEL: Plan(1.0, latency=100.0),
+        "openai:a": Plan(1.0, latency=100.0, holdout_latency=500.0),
+    }
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], latency_ceiling_ms=200.0)
+    assert outcome.holdout is not None
+    assert outcome.holdout.accuracy == pytest.approx(1.0)
+    assert outcome.holdout.latency_p50_ms == pytest.approx(500.0)
+    # Accuracy cleared its floor; the ceiling is what excluded it, and it still must exclude.
+    assert outcome.recommended is None
+
+
+def test_both_refusals_report_what_the_run_spent(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    search_fake = Fake({CONTROL_MODEL: Plan(0.1, cost=0.002)}, _holdout_ids(corpus))
+    with pytest.raises(ControlTooNoisy) as search_refusal:
+        _search(corpus, search_fake, [_candidate("a")])
+    # 100 search records at $0.002: the control alone had been paid for.
+    assert "spent $0.20 before refusing" in str(search_refusal.value)
+
+    holdout_fake = Fake(
+        {
+            CONTROL_MODEL: Plan(1.0, cost=0.002, holdout_accuracy=0.0),
+            "openai:a": Plan(1.0, cost=0.001),
+        },
+        _holdout_ids(corpus),
+    )
+    with pytest.raises(ControlTooNoisy) as holdout_refusal:
+        _search(corpus, holdout_fake, [_candidate("a")])
+    # Control 0.20 + candidate 0.10 + paired control 0.20: the whole search was paid for.
+    assert "spent $0.50 before refusing" in str(holdout_refusal.value)
+
+
+def test_a_recommendation_without_a_holdout_is_refused() -> None:
+    result = CandidateResult.from_scores(
+        _candidate("a"), [RecordScore("r0", True, [])], cost_usd=0.0, latency_p50_ms=1.0
+    )
+    with pytest.raises(ValueError, match="no holdout"):
+        SearchOutcome(result, [], result, None, None, 0.0, "exhausted")

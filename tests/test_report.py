@@ -51,8 +51,7 @@ SEARCHED = _result(
 HOLDOUT = _result(
     "cheap", 30, cost_usd=0.06, differing=3, latency_ms=120.0, failed_fields=["answer"]
 )
-# The control replayed on the holdout's own records: 30 records at the same 90% as the search
-# control, so the holdout floor matches the search floor unless a test moves one of them.
+# The control on the holdout's own records: 30 at the same 90%, so both floors match.
 CONTROL_HOLDOUT = _result("control", 30, cost_usd=0.30, differing=3, latency_ms=200.0)
 
 
@@ -376,7 +375,7 @@ def test_the_recommendation_discloses_the_holdout_interval_and_the_different_rec
     assert "Held-out accuracy 90.0% (27 of 30 records)" in text
     assert "binomial 95% interval of 74.4% to 96.5%" in text
     # The floor and the candidate are now scored on one record set, so the comparison holds.
-    assert "Your unchanged configuration scored 90.0% on those same 30 records" in text
+    assert "Your unchanged configuration scored 90.0% on the same 30 records" in text
     assert "the two percentages are a like-for-like comparison" in text
     assert "not a like-for-like comparison" not in text
     assert "different records, which do not overlap the held-out ones" not in text
@@ -598,7 +597,13 @@ def test_the_recommendation_reports_the_record_by_record_disagreement(tmp_path: 
     assert "both reproduced your logged output on 20" in text
     assert "6 were reproduced by your unchanged configuration but not by the candidate" in text
     assert "3 the other way round" in text
-    assert "Those 6 are the regression this run actually measured" in text
+    assert "Those 6 are the regression this run measured" in text
+    # Control 26/30, candidate 23/30: the 10.0pp gap is (6 - 3) / 30, not the neither-record.
+    assert "exactly level with" not in text
+    assert "10.0 percentage points behind your unchanged configuration" in text
+    assert "which is exactly those two counts against each other (6 against 3 of 30)" in text
+    assert "make no difference to the comparison" in text
+    assert "the rest of any gap" not in text
 
 
 def test_the_holdout_verdict_uses_the_holdout_floor_not_the_search_floor(
@@ -622,3 +627,121 @@ def test_both_floors_are_shown_with_the_records_each_was_measured_on(tmp_path: P
     assert "Control accuracy 90.0% over 70 search records. Search floor 88.2%" in text
     assert "scored 90.0% on the 30 held-out records" in text
     assert "the floor the recommendation had to clear was 88.2%" in text
+
+
+# A control at 50% on the holdout sets a 49.0% floor, far under the search partition's 88.2%.
+NOISY_PAIRED = _paired("control", [True] * 15 + [False] * 15, cost_usd=0.30)
+
+
+def test_a_searched_row_is_judged_by_the_search_floor_not_the_holdouts(tmp_path: Path) -> None:
+    searched = _result("cheap", 70, cost_usd=0.14, differing=28, failed_fields=["answer"])
+    holdout = _paired("cheap", [True] * 18 + [False] * 12)
+    outcome = _outcome(CONTROL, [searched], holdout, holdout, 0.90, "exhausted", NOISY_PAIRED)
+    html = _render(tmp_path, outcome, floor=0.98)
+    rows = _section_rows(html, "Every configuration this run measured")
+    # 60.0% is below the 88.2% its own partition set and above the 49.0% the holdout set.
+    assert rows["cheap"][2] == "60.0%"
+    assert rows["cheap"][-1] == "fail"
+    assert rows["cheap (holdout re-score)"][2] == "60.0%"
+    assert rows["cheap (holdout re-score)"][-1] == "pass"
+    # The diffs section repeats each verdict and must reach the same two answers.
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html))
+    assert "28 of 70 records differed from the baseline (accuracy 60.0%, fail)" in text
+    assert "12 of 30 records differed from the baseline (accuracy 60.0%, pass)" in text
+
+
+def test_why_the_holdout_lost_names_the_gate_its_own_floor_implies(tmp_path: Path) -> None:
+    slow = _paired("cheap", [True] * 18 + [False] * 12)
+    slow = CandidateResult.from_scores(
+        slow.candidate, slow.scores, cost_usd=0.06, latency_p50_ms=900.0
+    )
+    outcome = _outcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted", NOISY_PAIRED)
+    text = re.sub(
+        r"\s+", " ", re.sub(r"<[^>]+>", "", _render(
+            tmp_path, outcome, floor=0.98, latency_ceiling_ms=200.0
+        ))
+    )
+    # Against the holdout's own 49.0% floor, 60.0% clears accuracy and only latency bit.
+    assert "Accuracy is not the problem here: the ceiling is one you set" in text
+    assert "winner's curse" not in text
+
+
+def test_a_floor_that_rose_is_not_reported_as_the_winners_curse(tmp_path: Path) -> None:
+    # The candidate scores 80% on both partitions. Only the control moved.
+    searched = _result("cheap", 70, cost_usd=0.14, differing=14, failed_fields=["answer"])
+    holdout = _paired("cheap", [True] * 24 + [False] * 6)
+    perfect_paired = _paired("control", [True] * 30, cost_usd=0.30)
+    noisy_control = _result("control", 70, cost_usd=0.70, differing=28, latency_ms=200.0)
+    outcome = _outcome(
+        noisy_control, [searched], None, holdout, 0.90, "exhausted", perfect_paired
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.95)))
+    assert "no worse than the 80.0% it scored during the search" in text
+    assert "the bar rose from 57.0% to 95.0%" in text
+    assert "This is not the winner's curse" in text
+
+
+def test_a_genuine_drop_between_partitions_is_still_the_winners_curse(tmp_path: Path) -> None:
+    searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=["answer"])
+    dropped = _paired("cheap", [True] * 15 + [False] * 15)
+    steady = _paired("control", [True] * 27 + [False] * 3, cost_usd=0.30)
+    outcome = _outcome(CONTROL, [searched], None, dropped, 0.90, "exhausted", steady)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98)))
+    assert "That drop is the winner's curse" in text
+    assert "not the winner's curse" not in text
+
+
+def test_a_control_that_differs_across_the_split_beyond_sampling_is_flagged(
+    tmp_path: Path,
+) -> None:
+    # 90% over 70 records against 50% over 30: the two 95% intervals do not overlap.
+    outcome = _outcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted", NOISY_PAIRED)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.5)))
+    assert "did not behave the same way on the two halves of your corpus" in text
+    assert "90.0% of its own logged outputs on the search records and 50.0%" in text
+    assert "do not overlap at 95% confidence" in text
+
+
+def test_no_divergence_warning_when_the_two_control_runs_agree(tmp_path: Path) -> None:
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, PASSING, floor=0.98)))
+    assert "did not behave the same way on the two halves" not in text
+
+
+def test_a_large_holdout_never_claims_zero_point_resolution(tmp_path: Path) -> None:
+    big = _paired("cheap", [True] * 400)
+    big_paired = _paired("control", [True] * 400, cost_usd=4.0)
+    outcome = _outcome(CONTROL, [SEARCHED], big, big, 24.0, "exhausted", big_paired)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98)))
+    assert "roughly 0 percentage points" not in text
+    assert "under 1 percentage point either way" in text
+
+
+def test_holdout_records_with_no_counterpart_are_named_not_assumed(tmp_path: Path) -> None:
+    # Control covers r000-r009 only: over those ten, 5 both, 3 only control, 1 only candidate.
+    short_control = _paired("control", [True] * 8 + [False] * 2, cost_usd=0.10)
+    holdout = _paired(
+        "cheap", [True] * 5 + [False] * 3 + [True] + [False] + [True] * 20
+    )
+    outcome = _outcome(CONTROL, [SEARCHED], holdout, holdout, 0.90, "exhausted", short_control)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.5)))
+    assert "on the same 10 records" in text
+    assert "20 of the held-out records have no counterpart in the control run" in text
+    assert "both reproduced your logged output on 5" in text
+    # (3 - 1) / 10 = 20.0 points. Dividing by the thirty records run would say 6.7.
+    assert "20.0 percentage points behind" in text
+    assert "(3 against 1 of 10)" in text
+
+
+def test_the_saving_is_priced_against_the_control_on_the_holdouts_records(
+    tmp_path: Path,
+) -> None:
+    # Search control $0.010000 a call, paired control $0.020000, recommendation $0.002000.
+    dearer_paired = _paired("control", [True] * 27 + [False] * 3, cost_usd=0.60)
+    outcome = _outcome(
+        CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 1.36, "exhausted", dearer_paired
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98)))
+    # The recommendation was measured on the held-out records, so price the control there.
+    assert "$0.020000 now against $0.002000 recommended" in text
+    assert "saving of 90.0%" in text
+    assert "$0.010000 now" not in text

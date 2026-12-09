@@ -214,22 +214,29 @@ def _why_none_passed(
 
 
 def _why_the_holdout_lost(
-    holdout: CandidateResult, floor_accuracy: float, ceiling: float | None
+    outcome: SearchOutcome,
+    holdout: CandidateResult,
+    floor_accuracy: float,
+    holdout_floor: float,
+    ceiling: float | None,
 ) -> str:
     """Explain why the search's winner did not survive its holdout re-score.
 
     Args:
+        outcome: What the search measured, for the winner's own search-partition score.
         holdout: The winner's holdout result, which did not qualify.
-        floor_accuracy: The already-multiplied floor.
+        floor_accuracy: The already-multiplied floor from the search partition.
+        holdout_floor: The already-multiplied floor the holdout was judged against.
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
-        A sentence naming the gate that bit on the holdout. The winner's curse is only named
-        when accuracy was what fell; a holdout that cleared the floor and merely ran slow is a
-        latency exclusion, and calling that a curse would be a false diagnosis.
+        A sentence naming what actually bit. The winner's curse is only named when the
+        candidate's own accuracy fell between the two partitions. A candidate that held its
+        score while the floor rose beneath it was not unlucky in the search, and saying so
+        would be a false diagnosis; so would calling a latency exclusion a curse.
     """
     name = f"<code>{_esc(holdout.candidate.candidate_id)}</code>"
-    gate = _failed_gate(holdout, floor_accuracy, ceiling)
+    gate = _failed_gate(holdout, holdout_floor, ceiling)
     if ceiling is not None and gate == "latency":
         return (
             f"{name} held the accuracy floor on the held-out records "
@@ -238,11 +245,32 @@ def _why_the_holdout_lost(
             "Accuracy is not the problem here: the ceiling is one you set."
         )
     if gate == "accuracy":
+        searched = next(
+            (
+                r
+                for r in outcome.searched
+                if r.candidate.candidate_id == holdout.candidate.candidate_id
+            ),
+            None,
+        )
+        paired = outcome.control_holdout
+        if searched is not None and paired is not None and holdout.accuracy >= searched.accuracy:
+            return (
+                f"{name} scored {_pct(holdout.accuracy)} on the held-out records, no worse "
+                f"than the {_pct(searched.accuracy)} it scored during the search. What "
+                "changed is the floor: your unchanged configuration reproduced "
+                f"{_pct(paired.accuracy)} of its own outputs on the held-out records against "
+                f"{_pct(outcome.control.accuracy)} on the search records, so the bar rose "
+                f"from {_pct(floor_accuracy)} to {_pct(holdout_floor)}. This is not the "
+                "winner's curse — the candidate held its score and the comparison got "
+                "stricter."
+            )
         return (
             f"{name} held the floor during the search, then scored "
-            f"{_pct(holdout.accuracy)} on held-out records it had never seen, below the floor. "
-            "That gap is the winner's curse the holdout exists to catch, and it is reported as "
-            "a failure rather than a recommendation."
+            f"{_pct(holdout.accuracy)} on held-out records it had never seen, below the "
+            f"{_pct(holdout_floor)} floor those records set. That drop is the winner's curse "
+            "the holdout exists to catch, and it is reported as a failure rather than a "
+            "recommendation."
         )
     return (
         f"{name} held the floor during the search, then did not qualify on held-out records it "
@@ -275,7 +303,9 @@ def _wilson_interval(correct: int, total: int) -> tuple[float, float]:
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
-def _paired_counts(control: CandidateResult, holdout: CandidateResult) -> tuple[int, int, int]:
+def _paired_counts(
+    control: CandidateResult, holdout: CandidateResult
+) -> tuple[int, int, int, int]:
     """Count, record by record, where the control and the candidate disagreed.
 
     Args:
@@ -283,9 +313,12 @@ def _paired_counts(control: CandidateResult, holdout: CandidateResult) -> tuple[
         holdout: The recommendation's result on those same records.
 
     Returns:
-        Records only the control reproduced, records only the candidate reproduced, and records
-        both reproduced. A record with no counterpart in the control falls into none of the
-        three: without a pair it is evidence about neither configuration.
+        Records only the control reproduced, records only the candidate reproduced, records
+        both reproduced, and how many of the holdout's records had a counterpart in the
+        control at all. A record with no counterpart falls into none of the first three:
+        without a pair it is evidence about neither configuration, and the fourth count is
+        what lets the caller say how many records the comparison actually rests on rather
+        than assuming the two runs covered the same set.
     """
     by_id = {s.record_id: s.equivalent for s in control.scores}
     only_control = sum(
@@ -295,7 +328,54 @@ def _paired_counts(control: CandidateResult, holdout: CandidateResult) -> tuple[
         1 for s in holdout.scores if by_id.get(s.record_id) is False and s.equivalent
     )
     both = sum(1 for s in holdout.scores if by_id.get(s.record_id) is True and s.equivalent)
-    return only_control, only_candidate, both
+    matched = sum(1 for s in holdout.scores if s.record_id in by_id)
+    return only_control, only_candidate, both, matched
+
+
+def _resolution(low: float, high: float) -> str:
+    """Describe how far apart two accuracies must be before this interval can tell them apart.
+
+    Args:
+        low: The interval's lower bound.
+        high: The interval's upper bound.
+
+    Returns:
+        A phrase in percentage points. A half-width under half a point is reported as "under
+        1 percentage point" rather than rounded to "roughly 0", which would claim a precision
+        no finite sample has.
+    """
+    half = (high - low) / 2 * 100
+    return "under 1 percentage point" if half < 0.5 else f"roughly {half:.0f} percentage points"
+
+
+def _control_divergence(control: CandidateResult, paired: CandidateResult) -> str:
+    """Warn when the control's two runs disagree by more than sampling explains.
+
+    Args:
+        control: The control measured on the search partition.
+        paired: The control measured on the holdout partition.
+
+    Returns:
+        A warning when the two 95% intervals do not overlap, and an empty string otherwise.
+        Non-overlap is the test rather than a chosen number of points, so this says only what
+        the two runs measured. It never changes the verdict; whether such a split should be
+        refused outright is a policy this tool does not set.
+    """
+    s_low, s_high = _wilson_interval(
+        sum(s.equivalent for s in control.scores), len(control.scores)
+    )
+    h_low, h_high = _wilson_interval(sum(s.equivalent for s in paired.scores), len(paired.scores))
+    if s_low <= h_high and h_low <= s_high:
+        return ""
+    return (
+        '<p class="warn"><strong>Your unchanged configuration did not behave the same way on '
+        f"the two halves of your corpus.</strong> It reproduced {_pct(control.accuracy)} of its "
+        f"own logged outputs on the search records and {_pct(paired.accuracy)} on the held-out "
+        "ones, and those two measurements do not overlap at 95% confidence, so the difference "
+        "is more than sampling explains. This pipeline's self-noise is not stable across the "
+        "split: neither floor characterises it on its own, and anything below applies to the "
+        "records it was measured on and no others.</p>"
+    )
 
 
 def _holdout_disclosure(
@@ -317,20 +397,38 @@ def _holdout_disclosure(
     total = len(holdout.scores)
     correct = sum(s.equivalent for s in holdout.scores)
     low, high = _wilson_interval(correct, total)
-    only_control, only_candidate, both = _paired_counts(control, holdout)
+    only_control, only_candidate, both, matched = _paired_counts(control, holdout)
+    # A record either side failed to reproduce counts against that side's accuracy alone.
+    behind_pp = (only_control - only_candidate) / matched * 100 if matched else 0.0
+    if behind_pp > 0:
+        standing = f"{behind_pp:.1f} percentage points behind"
+    elif behind_pp < 0:
+        standing = f"{-behind_pp:.1f} percentage points ahead of"
+    else:
+        standing = "exactly level with"
+    unmatched = (
+        ""
+        if matched == total
+        else (
+            f" {total - matched} of the held-out records have no counterpart in the control "
+            "run and are left out of these counts."
+        )
+    )
     parts = [
         f"<p>Held-out accuracy <strong>{_pct(holdout.accuracy)}</strong> ({correct} of {total} "
         f"records), with a binomial 95% interval of {_pct(low)} to {_pct(high)}. Your unchanged "
-        f"configuration scored {_pct(control.accuracy)} on <strong>those same {total} "
-        "records</strong>, so the two percentages are a like-for-like comparison.</p>",
+        f"configuration scored {_pct(control.accuracy)} on <strong>the same {matched} "
+        f"records</strong>, so the two percentages are a like-for-like comparison.{unmatched}</p>",
         f"<p>Record by record: both reproduced your logged output on {both}; "
         f"<strong>{only_control}</strong> were reproduced by your unchanged configuration but "
         f"not by the candidate; {only_candidate} the other way round. Those "
-        f"{only_control} are the regression this run actually measured — the rest of any gap "
-        "between the two percentages is records that neither configuration reproduced, which "
-        "no change to your pipeline would have fixed.</p>",
+        f"{only_control} are the regression this run measured. The candidate is "
+        f"{standing} your unchanged configuration here, "
+        f"which is exactly those two counts against each other ({only_control} against "
+        f"{only_candidate} of {matched}); records neither configuration reproduced count "
+        "against both equally and make no difference to the comparison.</p>",
         f'<p class="note">A holdout of {total} records can only tell accuracies apart that '
-        f"differ by roughly {(high - low) / 2 * 100:.0f} percentage points either way. It "
+        f"differ by {_resolution(low, high)} either way. It "
         "can establish only that accuracy is probably no lower than the interval's lower "
         "bound, so it cannot show the candidate sits at or above the floor unless that bound "
         "does. Scoring both on the same records removes the part of that uncertainty the two "
@@ -381,7 +479,9 @@ def _headline(
         if outcome.holdout is None:
             why = _why_none_passed(outcome.searched, floor_accuracy, ceiling)
         else:
-            why = _why_the_holdout_lost(outcome.holdout, holdout_floor, ceiling)
+            why = _why_the_holdout_lost(
+                outcome, outcome.holdout, floor_accuracy, holdout_floor, ceiling
+            )
         # With nothing searched there is no candidate in the table for that tail to point at.
         tail = (
             " This run recommends no change, and the closest candidate in the table below is "
@@ -399,12 +499,12 @@ def _headline(
             f"<p>Model <code>{_esc(recommended.candidate.model)}</code>, scored on "
             f"{len(recommended.scores)} held-out records that the search never touched.</p>"
         )
-        parts.append(
-            f"<p>Median latency {recommended.latency_p50_ms:,g} ms against the control's "
-            f"{control.latency_p50_ms:,g} ms.</p>"
-        )
         if paired is None:
             raise ValueError("a holdout score cannot be reported without its paired control")
+        parts.append(
+            f"<p>Median latency {recommended.latency_p50_ms:,g} ms against the control's "
+            f"{paired.latency_p50_ms:,g} ms on the same held-out records.</p>"
+        )
         parts.append(_holdout_disclosure(paired, recommended, holdout_floor))
     parts.append(
         f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
@@ -419,6 +519,7 @@ def _headline(
             f"{floor:g}. A candidate is judged against the floor measured on the records it "
             "was scored on, never against the other partition's.</p>"
         )
+        parts.append(_control_divergence(control, paired))
     parts.append(
         '<p class="note">The floor is relative, never absolute. The control is your own '
         "unchanged configuration replayed against its own logged outputs, so the gap between "
@@ -452,7 +553,9 @@ def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
             f"{heading}\n<p>No candidate qualified, so there is no saving to project. "
             "Changing nothing costs nothing.</p>"
         )
-    now = _per_call(outcome.control)
+    # The recommendation was measured on the holdout, so price the control there too.
+    paired = outcome.control_holdout
+    now = _per_call(outcome.control if paired is None else paired)
     after = _per_call(recommended)
     saving = now - after
     if saving <= 0:

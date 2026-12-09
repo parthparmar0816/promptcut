@@ -43,7 +43,7 @@ params: { temperature: 0.0 }
 ```yaml
 models: ["openrouter:openai/gpt-4o-mini"]   # required; never defaulted
 floor: 0.98             # share of the control's accuracy a candidate must hold
-budget_usd: 5.0         # spend ceiling for the search
+budget_usd: 5.0         # spend ceiling for the search loop only (see note below)
 seed: 7                 # fixes the search/holdout split
 latency_ceiling_ms: 2000        # optional; a slower candidate is excluded outright
 monthly_calls: 120000           # optional; without it, no monthly figure is given
@@ -63,6 +63,13 @@ judge:                  # optional; only free-text fields need one
   model: "openrouter:openai/gpt-4o-mini"
   api_key_env: "OPENROUTER_API_KEY"
 ```
+
+`budget_usd` caps the **search loop** only. Three runs sit outside it and are
+never skipped to save money: the control on the search partition, the control
+on the holdout partition, and the winner's holdout re-score. Refusing to
+measure the floor, or to verify the winner, would defeat the mechanism the
+budget exists to protect — so a run can exceed `budget_usd` by those three.
+Every report states the total actually spent.
 
 ## Run
 

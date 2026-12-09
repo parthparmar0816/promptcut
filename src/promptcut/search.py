@@ -88,7 +88,7 @@ def _control_failure_summary(scores: list[RecordScore]) -> str:
 
 
 def _control_too_noisy(
-    control: CandidateResult, minimum: float, partition: str
+    control: CandidateResult, minimum: float, partition: str, spend_usd: float
 ) -> ControlTooNoisy:
     """Build the refusal for a control that could not reproduce its own logged outputs.
 
@@ -97,10 +97,13 @@ def _control_too_noisy(
         minimum: The accuracy the control had to reach for its floor to mean anything.
         partition: Which records it ran on, named in the message because the control runs on
             both partitions and a reader needs to know which floor could not be set.
+        spend_usd: What the run had already spent when it refused. A refusal on the holdout
+            arrives after the whole search is paid for, and a user told only that the run was
+            refused has no way to learn what it cost them.
 
     Returns:
-        The exception to raise, carrying the measured accuracy and, where there is one, the
-        count of which fields failed.
+        The exception to raise, carrying the measured accuracy, the spend, and, where there is
+        one, the count of which fields failed.
     """
     first = (
         f"on the {partition} records the unchanged pipeline reproduced only "
@@ -109,7 +112,8 @@ def _control_too_noisy(
         "coin flip."
     )
     evidence = _control_failure_summary(control.scores)
-    return ControlTooNoisy(f"{first} {evidence}" if evidence else first)
+    cost = f" This run spent ${spend_usd:.2f} before refusing."
+    return ControlTooNoisy(f"{first} {evidence}{cost}" if evidence else f"{first}{cost}")
 
 
 @dataclass
@@ -149,6 +153,11 @@ class SearchOutcome:
                 was measured on other records is the comparison this pairing exists to
                 remove, and nothing downstream should have to decide what to do with one.
         """
+        if self.recommended is not None and self.holdout is None:
+            raise ValueError(
+                "a recommendation is the holdout result that earned it; got one with no "
+                "holdout, which would report a verdict no re-score stands behind"
+            )
         if (self.holdout is None) != (self.control_holdout is None):
             raise ValueError(
                 "holdout and control_holdout are present together or not at all; got "
@@ -321,10 +330,10 @@ def search(
             return _score_run(candidate, records, spec, judge, root / name, runner)
 
         control = _run(control_candidate, search_records, CONTROL_ID)
-        if control.accuracy < min_control_accuracy:
-            raise _control_too_noisy(control, min_control_accuracy, "search")
-        floor_accuracy = control.accuracy * floor
         spend = control.cost_usd
+        if control.accuracy < min_control_accuracy:
+            raise _control_too_noisy(control, min_control_accuracy, "search", spend)
+        floor_accuracy = control.accuracy * floor
         searched: list[CandidateResult] = []
         stopped_reason = "exhausted"
         for index, candidate in enumerate(candidates):
@@ -339,12 +348,13 @@ def search(
             return SearchOutcome(control, searched, None, None, None, spend, stopped_reason)
         # Ties go to the first in candidate order, so equal costs resolve the same every run.
         winner = min(passing, key=lambda r: r.cost_usd)
-        # The paired control runs before the winner, so a holdout whose floor cannot be set
-        # is refused without paying for the re-score that floor would have judged.
+        # Refused before the winner's re-score is paid for, since that floor would judge it.
         control_holdout = _run(control_candidate, holdout_records, "control-holdout")
         spend += control_holdout.cost_usd
         if control_holdout.accuracy < min_control_accuracy:
-            raise _control_too_noisy(control_holdout, min_control_accuracy, "held-out")
+            raise _control_too_noisy(
+                control_holdout, min_control_accuracy, "held-out", spend
+            )
         holdout = _run(winner.candidate, holdout_records, "holdout")
         spend += holdout.cost_usd
         holdout_floor = control_holdout.accuracy * floor
