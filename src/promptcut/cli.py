@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,7 +56,9 @@ class _Config(BaseModel):
     The bounds on ``floor`` duplicate a check ``search`` already makes before any spend: they
     only fail earlier and name the offending config field rather than the search parameter.
     The bounds on ``budget_usd``, ``monthly_calls`` and ``latency_ceiling_ms`` are the only
-    guard those three values have anywhere, and an infinite ``budget_usd`` is refused rather
+    guard those three values have anywhere. A tolerance is an upper bound on a numeric
+    difference, so an infinite one passes every candidate value: tolerances are finite and
+    non-negative too. An infinite ``budget_usd`` is refused rather
     than read as "no ceiling": a tool spending a client's money under their own keys should
     not take an unbounded mandate from a typo.
     """
@@ -73,7 +75,9 @@ class _Config(BaseModel):
     mapping: Mapping | None = None
     monthly_calls: int | None = Field(default=None, gt=0)
     field_rules: dict[str, FieldRule] | None = None
-    tolerances: dict[str, float] = Field(default_factory=dict)
+    tolerances: dict[str, Annotated[float, Field(ge=0, allow_inf_nan=False)]] = Field(
+        default_factory=dict
+    )
     order_significant: list[str] = Field(default_factory=list)
     judge: _JudgeConfig | None = None
 
@@ -128,6 +132,8 @@ def _comparison_spec(config: _Config, outputs: list[str]) -> tuple[FieldSpec, li
 
     Args:
         config: The run configuration; its `field_rules`, when present, override inference.
+            Its `tolerances` and `order_significant` are applied either way, because a client
+            who declared them meant them whether or not they also wrote rules.
         outputs: Every scorable baseline output, used to see which fields exist at all.
 
     Returns:
@@ -137,6 +143,8 @@ def _comparison_spec(config: _Config, outputs: list[str]) -> tuple[FieldSpec, li
     """
     inferred = infer(outputs)
     if config.field_rules is None:
+        inferred.tolerances.update(config.tolerances)
+        inferred.order_significant.update(config.order_significant)
         return inferred, []
     spec = FieldSpec(
         dict(config.field_rules), dict(config.tolerances), set(config.order_significant)

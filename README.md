@@ -56,8 +56,9 @@ mapping:                # which columns are which; never inferred
   error_field: "errored"  # optional
 field_rules:            # optional; inferred from your data when absent
   total: numeric
-tolerances: { total: 0.01 }
-order_significant: ["line_items"]
+  line_items: exact
+tolerances: { total: 0.01 }       # finite and non-negative; honoured with or without field_rules
+order_significant: ["line_items"] # honoured with or without field_rules
 judge:                  # optional; only free-text fields need one
   model: "openrouter:openai/gpt-4o-mini"
   api_key_env: "OPENROUTER_API_KEY"

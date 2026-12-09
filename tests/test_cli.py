@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 import yaml
 
-from promptcut.cli import _BUILTIN_VARIANT_IDS, main
+from promptcut.cli import _BUILTIN_VARIANT_IDS, _comparison_spec, _Config, main
 from promptcut.prompts import variants
+from promptcut.scoring import compare
 
 BASELINE = '{"answer": "A", "appointment_ts": "2026-01-01T09:00:00Z"}'
 CONTROL_MODEL = "openai:current"
@@ -283,6 +284,39 @@ def test_cli_rejects_a_latency_ceiling_that_is_not_a_real_ceiling(
     code, out = _run_cli(tmp_path, fake, latency_ceiling_ms=ceiling)
     assert code == 1 and not out.exists()
     assert fake.models == []
+
+
+@pytest.mark.parametrize("tolerance", [float("inf"), float("nan"), -0.5])
+def test_cli_rejects_a_tolerance_that_is_not_finite_and_non_negative(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tolerance: float
+) -> None:
+    # An infinite tolerance is an upper bound nothing can exceed: every numeric field passes.
+    fake = Fake(COSTS)
+    code, out = _run_cli(tmp_path, fake, tolerances={"total": tolerance})
+    assert code == 1 and not out.exists()
+    assert fake.models == []
+    assert "tolerances.total" in capsys.readouterr().err
+
+
+def test_declared_tolerances_and_order_are_honoured_without_field_rules() -> None:
+    config = _Config(tolerances={"total": 0.5}, order_significant=["tags"])
+    assert config.field_rules is None
+    outputs = ['{"total": 10, "tags": ["a", "b"]}']
+    spec, undeclared = _comparison_spec(config, outputs)
+    assert undeclared == []
+    assert spec.tolerances == {"total": 0.5}
+    assert spec.order_significant == {"tags"}
+    # The client's 0.5 applies, not the inferred 0.01: 0.4 off passes, 0.6 off does not.
+    base = '{"total": 10, "tags": ["a", "b"]}'
+    assert compare(base, '{"total": 10.4, "tags": ["a", "b"]}', spec).equivalent
+    assert not compare(base, '{"total": 10.6, "tags": ["a", "b"]}', spec).equivalent
+    # And order matters because the client said so.
+    assert not compare(base, '{"total": 10, "tags": ["b", "a"]}', spec).equivalent
+
+
+def test_a_reordered_list_still_passes_when_order_was_not_declared() -> None:
+    spec, _ = _comparison_spec(_Config(), ['{"tags": ["a", "b"]}'])
+    assert compare('{"tags": ["a", "b"]}', '{"tags": ["b", "a"]}', spec).equivalent
 
 
 def test_cli_rejects_an_unbounded_budget(tmp_path: Path) -> None:
