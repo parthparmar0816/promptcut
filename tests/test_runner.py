@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
+from promptcut import runner
 from promptcut.models import Candidate, Record
 from promptcut.runner import PromptfooError, RawCall, run_candidate
 
@@ -174,3 +175,23 @@ def test_command_pins_the_promptfoo_version_and_never_floats(tmp_path: Path) -> 
     run_candidate(CAND, RECS, workdir=tmp_path, runner=capture)
     assert "promptfoo@0.127.0" in seen[0]
     assert not any("@latest" in part for part in seen[0])
+
+
+def test_a_timed_out_run_is_a_promptfoo_error_naming_the_limit(tmp_path: Path) -> None:
+    def hung(*_: Any) -> str:
+        raise subprocess.TimeoutExpired("npx", runner.PROMPTFOO_TIMEOUT_S)
+
+    with pytest.raises(PromptfooError, match=str(runner.PROMPTFOO_TIMEOUT_S)):
+        run_candidate(CAND, RECS, workdir=tmp_path, runner=hung)
+
+
+def test_npx_really_stops_a_process_that_outlives_the_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "PROMPTFOO_TIMEOUT_S", 0.2)
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner._npx(["sleep", "30"], tmp_path)
+
+
+def test_the_default_timeout_is_generous_but_finite() -> None:
+    assert 600 <= runner.PROMPTFOO_TIMEOUT_S <= 7200

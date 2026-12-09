@@ -16,6 +16,8 @@ CONFIG_NAME = "promptfooconfig.yaml"
 RESULTS_NAME = "results.json"
 # The output shape is a parsing contract; every fixture was captured from this version.
 PROMPTFOO_SPEC = "promptfoo@0.127.0"
+PROMPTFOO_TIMEOUT_S = 1800
+"""Per-candidate ceiling on a promptfoo run, so a hung process cannot block a paid run forever."""
 
 
 class PromptfooError(Exception):
@@ -48,9 +50,18 @@ def _npx(cmd: list[str], cwd: Path) -> str:
 
     Raises:
         subprocess.CalledProcessError: If the command exits non-zero.
+        subprocess.TimeoutExpired: If it runs longer than `PROMPTFOO_TIMEOUT_S`; the child is
+            killed before this is raised.
         OSError: If the command cannot be started or the results file cannot be read.
     """
-    subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True)
+    subprocess.run(
+        cmd,
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=PROMPTFOO_TIMEOUT_S,
+    )
     return (cwd / RESULTS_NAME).read_text(encoding="utf-8")
 
 
@@ -139,6 +150,10 @@ def run_candidate(
         text = runner(cmd, workdir)
     except subprocess.CalledProcessError as exc:
         raise PromptfooError(f"promptfoo exited {exc.returncode}: {exc.stderr}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise PromptfooError(
+            f"promptfoo did not finish within {PROMPTFOO_TIMEOUT_S} seconds and was stopped"
+        ) from exc
     except OSError as exc:
         raise PromptfooError(f"promptfoo run failed: {exc!r}") from exc
     return _parse(text, records)
