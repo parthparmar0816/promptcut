@@ -25,12 +25,20 @@ fails the holdout is reported as a failure, not as a recommendation.
 import math
 import statistics
 import tempfile
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from promptcut.corpus import Corpus
-from promptcut.models import CallDefinition, Candidate, CandidateResult, FieldSpec, Record
+from promptcut.models import (
+    CallDefinition,
+    Candidate,
+    CandidateResult,
+    FieldSpec,
+    Record,
+    RecordScore,
+)
 from promptcut.runner import _npx, run_candidate
 from promptcut.scoring import Judge, compare
 
@@ -40,6 +48,36 @@ CONTROL_ID = "control"
 
 class ControlTooNoisy(Exception):
     """Raised when the control reproduced its own logged outputs too rarely to set a floor."""
+
+
+def _control_failure_summary(scores: list[RecordScore]) -> str:
+    """Summarize, from the control's own scores, where its records failed to reproduce.
+
+    Reports only what was counted: the fields that failed most often, and how many records
+    failed with no named field. It never says why either happened.
+
+    Args:
+        scores: The control's per-record scores.
+
+    Returns:
+        Up to two sentences, one per non-empty section, or an empty string when no record
+        failed.
+    """
+    total = len(scores)
+    field_counts = Counter(f for s in scores if not s.equivalent for f in s.failed_fields)
+    top = sorted(field_counts.items(), key=lambda item: (-item[1], item[0]))[:5]
+    unnamed = sum(1 for s in scores if not s.equivalent and not s.failed_fields)
+    parts: list[str] = []
+    if top:
+        listed = ", ".join(f"{name} ({count} of {total} records)" for name, count in top)
+        parts.append(f"The fields that failed most often were {listed}.")
+    if unnamed:
+        noun = "record" if unnamed == 1 else "records"
+        parts.append(
+            f"{unnamed} {noun} failed with no named field: on those records the two outputs "
+            "were not both JSON objects, so they were compared whole."
+        )
+    return " ".join(parts)
 
 
 @dataclass
@@ -220,14 +258,13 @@ def search(
 
         control = _run(control_candidate, search_records, CONTROL_ID)
         if control.accuracy < min_control_accuracy:
-            raise ControlTooNoisy(
+            first = (
                 f"the unchanged pipeline reproduced only {control.accuracy:.2f} of its own "
                 f"logged outputs, below the minimum {min_control_accuracy:.2f}, so a floor "
-                "relative to it cannot tell a good candidate from a coin flip. Either the "
-                "pipeline is highly nondeterministic, or scoring is not configured for this "
-                "data - free text scored with no judge configured is the common case, and "
-                "marks every record a regression."
+                "relative to it cannot tell a good candidate from a coin flip."
             )
+            evidence = _control_failure_summary(control.scores)
+            raise ControlTooNoisy(f"{first} {evidence}" if evidence else first)
         floor_accuracy = control.accuracy * floor
         spend = control.cost_usd
         searched: list[CandidateResult] = []

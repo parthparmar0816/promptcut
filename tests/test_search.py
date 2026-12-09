@@ -9,10 +9,25 @@ from typing import Any
 import pytest
 import yaml
 
+from promptcut import search as search_module
 from promptcut.corpus import Corpus
-from promptcut.models import CallDefinition, Candidate, FieldRule, FieldSpec, Record
+from promptcut.models import (
+    CallDefinition,
+    Candidate,
+    CandidateResult,
+    FieldRule,
+    FieldSpec,
+    Record,
+    RecordScore,
+)
 from promptcut.runner import PromptfooError
-from promptcut.search import HOLDOUT_FRACTION, ControlTooNoisy, SearchOutcome, search
+from promptcut.search import (
+    HOLDOUT_FRACTION,
+    ControlTooNoisy,
+    SearchOutcome,
+    _control_failure_summary,
+    search,
+)
 
 SEED = 7
 BASELINE = '{"answer": "A"}'
@@ -296,7 +311,7 @@ def test_control_that_cannot_reproduce_its_own_logs_is_refused(tmp_path: Path) -
         _search(corpus, fake, [_candidate("a")], spec=text_spec)
     message = str(excinfo.value)
     assert "0.00" in message
-    assert "judge" in message and "nondeterministic" in message
+    assert "answer (" in message
     # Refused on the control alone; no candidate was paid for.
     assert [model for model, _, _ in fake.runs] == [CONTROL_MODEL]
 
@@ -365,3 +380,77 @@ def test_minimum_of_zero_still_disables_the_guard_deliberately(tmp_path: Path) -
     outcome = _search(corpus, fake, [_candidate("a")], min_control_accuracy=0.0)
     assert outcome.control.accuracy == pytest.approx(0.0)
     assert outcome.recommended is not None
+
+
+def _refusal_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scores: list[RecordScore]
+) -> str:
+    """Run a search whose control scored exactly ``scores`` and return the refusal text."""
+    control = CandidateResult.from_scores(
+        _candidate("control"), scores, cost_usd=0.0, latency_p50_ms=1.0
+    )
+
+    def fake_score_run(*_: Any, **__: Any) -> CandidateResult:
+        return control
+
+    monkeypatch.setattr(search_module, "_score_run", fake_score_run)
+    fake = Fake({}, set())
+    with pytest.raises(ControlTooNoisy) as excinfo:
+        _search(_corpus(tmp_path), fake, [_candidate("a")])
+    return str(excinfo.value)
+
+
+def _failed(record_id: str, *fields: str) -> RecordScore:
+    return RecordScore(record_id, False, list(fields))
+
+
+def test_refusal_names_failing_fields_with_counts_and_no_guessed_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scores = [_failed("r0", "total", "id"), _failed("r1", "total"), _failed("r2", "total")]
+    message = _refusal_message(tmp_path, monkeypatch, scores)
+    assert "total (3 of 3 records)" in message
+    assert "id (1 of 3 records)" in message
+    assert "not both JSON objects" not in message
+    for guess in ("nondeterministic", "free text", "no judge"):
+        assert guess not in message
+
+
+def test_refusal_reports_unnamed_failures_without_naming_a_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scores = [_failed("r0"), _failed("r1"), RecordScore("r2", True, [])]
+    message = _refusal_message(tmp_path, monkeypatch, scores)
+    assert (
+        "2 records failed with no named field: on those records the two outputs were not "
+        "both JSON objects, so they were compared whole." in message
+    )
+    assert "records)" not in message
+
+
+def test_refusal_for_a_mixed_control_reports_both_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scores = [_failed("r0", "total"), _failed("r1"), _failed("r2")]
+    message = _refusal_message(tmp_path, monkeypatch, scores)
+    assert "total (1 of 3 records)" in message
+    assert "2 records failed with no named field" in message
+
+
+def test_control_failure_summary_lists_only_the_five_most_frequent_fields() -> None:
+    scores = [_failed(f"r{i}", *[f"f{j}" for j in range(7) if j <= i]) for i in range(7)]
+    summary = _control_failure_summary(scores)
+    # f0 fails 7 times down to f6 failing once; f5 and f6 are the two dropped.
+    for kept, count in (("f0", 7), ("f1", 6), ("f2", 5), ("f3", 4), ("f4", 3)):
+        assert f"{kept} ({count} of 7 records)" in summary
+    assert "f5" not in summary and "f6" not in summary
+
+
+def test_control_failure_summary_orders_ties_by_field_name() -> None:
+    scores = [_failed("r0", "zeta", "alpha", "mid"), _failed("r1", "zeta", "alpha", "mid")]
+    summary = _control_failure_summary(scores)
+    assert "alpha (2 of 2 records), mid (2 of 2 records), zeta (2 of 2 records)" in summary
+
+
+def test_control_failure_summary_is_empty_when_nothing_failed() -> None:
+    assert _control_failure_summary([RecordScore("r0", True, [])]) == ""
