@@ -13,7 +13,9 @@ or money was involved.**
 - Command: `promptcut run` with the three committed `email_ai_extraction_*` fixtures.
 - Evidence kept: `docs/first-run-report.html` (the report that run wrote, unedited) and
   `docs/first-run-console.txt` (the command's wall clock). Nothing else from the run was kept;
-  where a figure below has no file behind it, it says so.
+  where a figure below has no file behind it, it says so. The command line in the console
+  file shows its argument values blank (`--traffic  --call-def  --config` with nothing after
+  them) because of how the shell recorded it; the run did take arguments.
 
 ## Results
 
@@ -22,7 +24,7 @@ The unchanged `llama3.2` pipeline, replayed through promptfoo against its own lo
 reproduced all 75 search records, so the floor was 100% x 0.98. Read that narrowly. It says
 the replay and scoring were repeatable across 75 calls on one machine: I saw no variation, and
 that is all I saw. It is **not** evidence that the control mechanism works on an arbitrary
-client's logs, for three reasons:
+client's logs, for two reasons:
 
 - The corpus was logged in a shape chosen to match the replay. The capture serialises with
   `exclude_unset=True` specifically so the logged output looks like what a replay returns, and
@@ -30,22 +32,27 @@ client's logs, for three reasons:
   0.00 control (intervention 3).
 - The baseline is thin. Of the 150 records, 46 have `fields: []`, and 54 carry the generic
   title `"Extracted Facts"`. `category_name` includes `"None"`, `"new"` and `"Unknown"`, and
-  electricity bills are mostly filed as `"Invoice"`. The key sets are uneven: 78 records carry
-  6 keys, 28 carry 7 and 23 carry 8. A third of the records have an empty `fields`, so they
-  say little about how well a pipeline's list-valued output reproduces.
-- It held only after intervention 3; before it, the control scored 0.00 and promptcut refused
-  to continue. I have not shown Ollama is deterministic at temperature 0 in general, only that
-  it reproduced itself here, so this says nothing yet about how noisy a hosted model's control
-  will be.
+  electricity bills are mostly filed as `"Invoice"`. The key sets are uneven: by number of
+  keys, 78 records carry 6, 49 carry 7 and 23 carry 8 (four distinct key sets in all). A third
+  of the records have an empty `fields`, so they say little about how well a pipeline's
+  list-valued output reproduces.
+
+History, not a third reason: the 100% only held after intervention 3; before it, the control
+scored 0.00 and promptcut refused to continue. I have not shown Ollama is deterministic at
+temperature 0 in general, only that it reproduced itself here, so this says nothing yet about
+how noisy a hosted model's control will be.
 
 **Candidates: one, and it failed, which the inferred spec made close to certain.** `qwen3:1.7b`
 matched 0 of 75 records (0.0%), so nothing qualified, no holdout re-score ran and the report
 recommends no change. This is not a verdict on the model. The report's own rule table shows
 what inference produced: `summary` is `text`, `confidence` is `numeric` with tolerance 0.01,
-and `fields` is `exact`. With `summary` ruled text and no judge configured (intervention 4), a
-different model has to reproduce a prose summary byte for byte, which it essentially cannot;
-`fields` is a list of free-named key/value pairs compared exactly, so any candidate that names
-a key differently fails the record (intervention 5). All five shown differences included
+and `fields` is `exact`. `summary` is ruled text with no judge configured (intervention 4), but it is not
+hard prose in this baseline: it is highly repetitive, 38 distinct values across 150 records,
+the commonest being a category description (46 copies), then "Extracted facts from the receipt
+document" (28) and "Extracted facts from the document" (22). A candidate emitting the same
+boilerplate could match it. The near-certainty rests on `fields`, a list of free-named
+key/value pairs compared exactly, so any candidate that names a key differently fails the
+record (intervention 5), and on `confidence`, numeric to within 0.01. All five shown differences included
 `confidence`, `fields` and `summary`; `title` appeared in two and `category_description` in
 two. The report names which fields differed, not a per-field pass rate, so I could not
 separate how much of the zero is the model and how much is the scoring, and a different
@@ -96,7 +103,9 @@ This is the v1.5 backlog. It is not tidied.
 
    **Fixed in `cfc6e3c`:** the refusal now lists the fields that failed most often and no
    longer guesses a cause. Reconstructed and run afterwards against the pre-`exclude_unset`
-   capture that actually produced the 0.00 control, on that corpus it reads: *The fields that
+   capture that actually produced the 0.00 control (committed as
+   `tests/fixtures/email_ai_extraction_traffic_with_defaults.jsonl`; a test in
+   `tests/test_end_to_end.py` reproduces this sentence from it), on that corpus it reads: *The fields that
    failed most often were counterparty (75 of 75 records), doc_date (75 of 75 records), items
    (54 of 75 records), category_description (52 of 75 records).* `counterparty` and `doc_date`
    are pydantic defaults the logged output carried and the raw replay never emits: the actual
@@ -155,8 +164,8 @@ This is the v1.5 backlog. It is not tidied.
     which column is the input and which the baseline output. But a human still had to write
     the mapping, and this list is meant to hold every such place. It was accepted first time.
 14. **Two departures from the task brief's own steps.** `make demo-keyless` was not used, and
-    the brief's "redacted 100-record sample of real documents" became 150 synthetic generated
-    documents. (The use of Ollama instead of real keys was already covered above.)
+    the plan's "Commit a redacted 100-record sample as the fixture" became 150 synthetic
+    generated documents. (The use of Ollama instead of real keys was already covered above.)
 
 Things that did *not* need intervention, worth recording: Devanagari and Gujarati text passed
 through YAML, promptfoo and Ollama intact; the runner accepted Ollama's cost figures (zero)
