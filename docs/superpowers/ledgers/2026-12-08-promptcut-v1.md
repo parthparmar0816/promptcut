@@ -1,7 +1,7 @@
-# SDD ledger — plan: /Users/ed/Documents/BackupScripts/Examples/promptcut/docs/superpowers/plans/2026-12-08-promptcut-v1.md
+# SDD ledger — plan: docs/superpowers/plans/2026-12-08-promptcut-v1.md
 
 Spec: docs/superpowers/specs/2026-12-08-tokendiff-design.md (read, authoritative)
-Repo: /Users/ed/Documents/BackupScripts/Examples/tokendiff
+Repo: tokendiff
 Branch: feat/tokendiff-v1 (fresh repo, no remote)
 
 ## Setup rulings
