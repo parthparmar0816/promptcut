@@ -49,7 +49,7 @@ def test_writes_config_with_candidate_model_and_prompt(tmp_path: Path) -> None:
     assert [t["vars"] for t in config["tests"]] == [r.inputs for r in RECS]
     assert "અમદાવાદ" in (tmp_path / "promptfooconfig.yaml").read_text(encoding="utf-8")
     assert seen[0] == [
-        "npx", "promptfoo@latest", "eval", "-c", "promptfooconfig.yaml",
+        "npx", "promptfoo@0.127.0", "eval", "-c", "promptfooconfig.yaml",
         "--output", "results.json", "--no-cache",
     ]
 
@@ -162,3 +162,15 @@ def test_non_finite_or_negative_numbers_raise(tmp_path: Path, field: str, value:
     bad = _json([_result(0), _result(1), _result(2, **{field: value})])
     with pytest.raises(PromptfooError):
         run_candidate(CAND, RECS, workdir=tmp_path, runner=lambda *_: bad)
+
+
+def test_command_pins_the_promptfoo_version_and_never_floats(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+
+    def capture(cmd: list[str], cwd: Path) -> str:
+        seen.append(cmd)
+        return _ok()
+
+    run_candidate(CAND, RECS, workdir=tmp_path, runner=capture)
+    assert "promptfoo@0.127.0" in seen[0]
+    assert not any("@latest" in part for part in seen[0])

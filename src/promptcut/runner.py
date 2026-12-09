@@ -14,6 +14,8 @@ from promptcut.models import Candidate, Record
 
 CONFIG_NAME = "promptfooconfig.yaml"
 RESULTS_NAME = "results.json"
+# The output shape is a parsing contract; every fixture was captured from this version.
+PROMPTFOO_SPEC = "promptfoo@0.127.0"
 
 
 class PromptfooError(Exception):
@@ -132,9 +134,7 @@ def run_candidate(
     # A reused workdir must not let a stale results file stand in for this run's.
     (workdir / RESULTS_NAME).unlink(missing_ok=True)
     # A cached row reports cost and latency of a call that did not happen on this run.
-    cmd = [
-        "npx", "promptfoo@latest", "eval", "-c", CONFIG_NAME, "--output", RESULTS_NAME, "--no-cache"
-    ]
+    cmd = ["npx", PROMPTFOO_SPEC, "eval", "-c", CONFIG_NAME, "--output", RESULTS_NAME, "--no-cache"]
     try:
         text = runner(cmd, workdir)
     except subprocess.CalledProcessError as exc:
