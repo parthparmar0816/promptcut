@@ -164,3 +164,22 @@ def test_mapping_rejects_misspelled_key() -> None:
 def test_call_definition_rejects_misspelled_key(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="parms"):
         load_call_definition(write_yaml(tmp_path, prompt="p", model="m", parms={"t": 0}))
+
+
+def test_empty_and_whitespace_baselines_are_flagged_not_scored() -> None:
+    rows = [{"i": "a", "o": ""}, {"i": "b", "o": " \n"}, {"i": "c", "o": "x"}]
+    records = normalize(rows, Mapping(inputs=["i"], baseline_output="o"))
+    assert [r.errored for r in records] == [True, True, False]
+
+
+def test_an_errored_row_may_hold_a_null_output() -> None:
+    mapping = Mapping(inputs=["i"], baseline_output="o", error_field="e")
+    (record,) = normalize([{"i": "a", "o": None, "e": True}], mapping)
+    assert record.errored and record.baseline_output == ""
+
+
+def test_jsonl_line_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    path.write_text('{"a": 1}\n[1, 2]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="list"):
+        load(path)

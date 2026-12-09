@@ -453,7 +453,7 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
     rows = [
         ("Records scored in the search", str(len(outcome.control.scores))),
         ("Records held out and re-scored", held),
-        ("Records excluded from scoring (errored)", str(errored_records)),
+        ("Records excluded from scoring (errored or empty baseline)", str(errored_records)),
         ("Candidates replayed", str(len(outcome.searched))),
         ("Search ended because", stopped),
         # The one deliberate total here; see this function's docstring.
@@ -474,9 +474,11 @@ def _run_facts(outcome: SearchOutcome, errored_records: int, dropped: Sequence[s
     return (
         "<h2>What this run covered</h2>\n"
         f"<table>{body}</table>\n"
-        '<p class="note">Errored records are ones whose production call failed in your own '
-        "logs. They were never replayed or scored, so they are not a regression this run "
-        "caused — but they are part of your traffic, which is why the count is here.</p>\n"
+        '<p class="note">Excluded records are ones whose production call failed in your own '
+        "logs, or whose baseline output was empty: a call that produced nothing is not "
+        "evidence that a candidate reproduced anything. They were never replayed or scored, "
+        "so they are not a regression this run caused — but they are part of your traffic, "
+        "which is why the count is here.</p>\n"
         f"{variants}"
     )
 

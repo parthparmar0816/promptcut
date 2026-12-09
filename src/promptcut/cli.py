@@ -315,6 +315,10 @@ def main(
     Returns:
         0 on success, 2 when the traffic needs an explicit column mapping, 1 on any other
         known failure. No report is written on a non-zero exit.
+
+    Raises:
+        Exception: Any failure not listed above propagates after the stale-report warning has
+            been printed, so a client never forwards an earlier report as this run's result.
     """
     parser = argparse.ArgumentParser(
         prog="promptcut",
@@ -336,11 +340,13 @@ def main(
     args = parser.parse_args(argv)
     out = Path(args.out)
     stale = out.is_file()
+    completed = False
     try:
-        return _run(args, runner)
+        code = _run(args, runner)
+        completed = True
+        return code
     except AmbiguousSchema as error:
         _report_ambiguous_schema(error, Path(args.traffic), Path(args.config))
-        _warn_if_stale(out, stale)
         return 2
     except (
         ControlTooNoisy,
@@ -352,5 +358,8 @@ def main(
         yaml.YAMLError,
     ) as error:
         print(f"promptcut: {error}", file=sys.stderr)
-        _warn_if_stale(out, stale)
         return 1
+    finally:
+        # Any failure, listed or not, must flag a stale report.
+        if not completed:
+            _warn_if_stale(out, stale)

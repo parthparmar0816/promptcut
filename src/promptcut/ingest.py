@@ -63,6 +63,25 @@ class _CallDefinitionFile(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+def _require_objects(rows: list[Any], name: str, what: str) -> None:
+    """Refuse any row that is not a JSON object, whichever file format held it.
+
+    Args:
+        rows: The parsed rows or array items.
+        name: The file name, for the message.
+        what: What one row is called in this format, for the message.
+
+    Raises:
+        ValueError: On the first row that is not an object, so it is named here rather than
+            surfacing as a `TypeError` several stages later.
+    """
+    for item in rows:
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"{name}: expected every {what} to be an object, found {type(item).__name__}"
+            )
+
+
 def load(path: Path) -> list[dict[str, Any]]:
     """Read a log export into row dictionaries, dispatching on file suffix.
 
@@ -73,12 +92,15 @@ def load(path: Path) -> list[dict[str, Any]]:
         One dict per row. CSV values are always strings.
 
     Raises:
-        ValueError: If the suffix is not supported, or a `.json` file is not an array of objects.
+        ValueError: If the suffix is not supported, a `.json` file is not an array of objects,
+            or a `.jsonl` line is not an object.
     """
     suffix = path.suffix.lower()
     with path.open(encoding="utf-8", newline="") as f:
         if suffix == ".jsonl":
-            return [json.loads(line) for line in f if line.strip()]
+            rows = [json.loads(line) for line in f if line.strip()]
+            _require_objects(rows, path.name, "line")
+            return rows
         if suffix == ".csv":
             return list(csv.DictReader(f))
         if suffix == ".json":
@@ -87,12 +109,7 @@ def load(path: Path) -> list[dict[str, Any]]:
                 raise ValueError(
                     f"{path.name}: expected a JSON array of objects, found {type(data).__name__}"
                 )
-            for item in data:
-                if not isinstance(item, dict):
-                    raise ValueError(
-                        f"{path.name}: expected every array item to be an object, "
-                        f"found {type(item).__name__}"
-                    )
+            _require_objects(data, path.name, "array item")
             return data
     raise ValueError(f"unsupported log format {suffix!r}; expected .jsonl, .csv or .json")
 
@@ -101,7 +118,9 @@ def normalize(rows: list[dict[str, Any]], mapping: Mapping | None) -> list[Recor
     """Convert raw rows to Records using an explicit column mapping.
 
     Records whose production call errored are kept and flagged, not dropped, so the error
-    count can be reported separately.
+    count can be reported separately. A record whose baseline output is empty or only
+    whitespace is flagged the same way: a call that produced nothing is not evidence that a
+    candidate reproduced anything, and scoring it would inflate accuracy.
 
     Args:
         rows: Raw rows from `load`.
@@ -113,18 +132,41 @@ def normalize(rows: list[dict[str, Any]], mapping: Mapping | None) -> list[Recor
     Raises:
         AmbiguousSchema: If mapping is None, carrying every column seen.
         KeyError: If a mapped column is absent from a row.
+        ValueError: If a scorable row's baseline output is not a string, or two rows share a
+            record id. SQLite would otherwise rewrite a number or boolean to text, or refuse
+            a null, an object or a repeated id with its own constraint message.
     """
     if mapping is None:
         raise AmbiguousSchema(list(dict.fromkeys(col for row in rows for col in row)))
-    return [
-        Record(
-            record_id=str(row[mapping.record_id]) if mapping.record_id else str(i),
-            inputs={col: row[col] for col in mapping.inputs},
-            baseline_output=row[mapping.baseline_output],
-            errored=mapping.error_field is not None and _is_errored(row[mapping.error_field]),
+    records: list[Record] = []
+    seen: set[str] = set()
+    for i, row in enumerate(rows):
+        record_id = str(row[mapping.record_id]) if mapping.record_id else str(i)
+        if record_id in seen:
+            raise ValueError(
+                f"record_id {record_id!r} appears more than once; row {i} repeats an earlier "
+                "row's id, and an id has to name exactly one logged call"
+            )
+        seen.add(record_id)
+        output = row[mapping.baseline_output]
+        errored = mapping.error_field is not None and _is_errored(row[mapping.error_field])
+        if not isinstance(output, str):
+            if not errored:
+                raise ValueError(
+                    f"record {record_id!r}: baseline_output column {mapping.baseline_output!r} "
+                    f"holds {type(output).__name__}, not a string; promptcut compares the "
+                    "output text exactly and will not convert it"
+                )
+            output = ""  # an errored row is never scored, so its output is not evidence
+        records.append(
+            Record(
+                record_id=record_id,
+                inputs={col: row[col] for col in mapping.inputs},
+                baseline_output=output,
+                errored=errored or not output.strip(),
+            )
         )
-        for i, row in enumerate(rows)
-    ]
+    return records
 
 
 def load_call_definition(path: Path) -> CallDefinition:

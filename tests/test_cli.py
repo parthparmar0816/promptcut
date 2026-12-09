@@ -46,8 +46,8 @@ class Fake:
         return json.dumps({"results": {"results": rows}})
 
 
-def _write_traffic(tmp_path: Path) -> Path:
-    rows: list[dict[str, Any]] = [
+def _write_traffic(tmp_path: Path, extra: list[Any] | None = None) -> Path:
+    rows: list[Any] = [
         {"id": f"r{i:03d}", "rid": f"r{i:03d}", "output": BASELINE, "errored": False}
         for i in range(60)
     ]
@@ -55,6 +55,7 @@ def _write_traffic(tmp_path: Path) -> Path:
         {"id": f"r{i:03d}", "rid": f"r{i:03d}", "output": "", "errored": True}
         for i in range(60, 62)
     ]
+    rows += extra or []
     path = tmp_path / "traffic.jsonl"
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     return path
@@ -96,13 +97,18 @@ def _write_config(tmp_path: Path, **overrides: Any) -> Path:
 
 
 def _run_cli(
-    tmp_path: Path, fake: Fake, *, out: Path | None = None, **overrides: Any
+    tmp_path: Path,
+    fake: Fake,
+    *,
+    out: Path | None = None,
+    extra_rows: list[Any] | None = None,
+    **overrides: Any,
 ) -> tuple[int, Path]:
     out = tmp_path / "report.html" if out is None else out
     code = main(
         [
             "run",
-            "--traffic", str(_write_traffic(tmp_path)),
+            "--traffic", str(_write_traffic(tmp_path, extra_rows)),
             "--call-def", str(_write_call_def(tmp_path)),
             "--config", str(_write_config(tmp_path, **overrides)),
             "--out", str(out),
@@ -177,7 +183,7 @@ def test_cli_reports_the_errored_record_count(tmp_path: Path) -> None:
     code, out = _run_cli(tmp_path, Fake(COSTS))
     assert code == 0
     html = out.read_text(encoding="utf-8")
-    assert re.search(r"Records excluded from scoring \(errored\)</th><td>2</td>", html)
+    assert re.search(r"\(errored or empty baseline\)</th><td>2</td>", html)
 
 
 def test_cli_refuses_a_judge_whose_api_key_is_not_set(
@@ -325,3 +331,67 @@ def test_cli_rejects_an_unbounded_budget(tmp_path: Path) -> None:
     code, out = _run_cli(tmp_path, fake, budget_usd=float("inf"))
     assert code == 1 and not out.exists()
     assert fake.models == []
+
+
+def _row(record_id: str, output: Any) -> dict[str, Any]:
+    return {"id": record_id, "rid": record_id, "output": output, "errored": False}
+
+
+@pytest.mark.parametrize(
+    ("extra", "named"),
+    [
+        ([_row("r000", BASELINE)], "r000"),  # a retry reusing a request id
+        ([_row("x1", {"answer": "A"})], "dict"),  # a log that stored the parsed response
+        ([_row("x1", None)], "NoneType"),
+        ([_row("x1", True)], "bool"),  # SQLite would have stored '1'
+        ([_row("x1", 42)], "int"),  # ... and '42'
+        (["not an object"], "to be an object"),  # a .jsonl line holding a scalar
+        ([["a", "b"]], "to be an object"),  # ... or an array
+    ],
+)
+def test_cli_refuses_ordinary_export_shapes_and_flags_the_stale_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: list[Any], named: str
+) -> None:
+    out = tmp_path / "report.html"
+    out.write_text("yesterday's results", encoding="utf-8")
+    fake = Fake(COSTS)
+    code, _ = _run_cli(tmp_path, fake, out=out, extra_rows=extra)
+    err = capsys.readouterr().err
+    assert code == 1 and fake.models == []
+    assert named in err and "Traceback" not in err
+    assert "from an earlier run" in err
+    assert out.read_text(encoding="utf-8") == "yesterday's results"
+
+
+def test_cli_flags_the_stale_report_for_an_exception_nobody_listed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Boom(Fake):
+        def __call__(self, cmd: list[str], cwd: Path) -> str:
+            raise RecursionError("deep")
+
+    out = tmp_path / "report.html"
+    out.write_text("yesterday's results", encoding="utf-8")
+    with pytest.raises(RecursionError):
+        _run_cli(tmp_path, Boom(COSTS), out=out)
+    assert "from an earlier run" in capsys.readouterr().err
+
+
+def test_cli_does_not_warn_about_a_stale_report_on_success(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "report.html"
+    out.write_text("yesterday's results", encoding="utf-8")
+    code, _ = _run_cli(tmp_path, Fake(COSTS), out=out)
+    assert code == 0
+    assert "from an earlier run" not in capsys.readouterr().err
+
+
+def test_cli_excludes_empty_and_whitespace_baselines_from_scoring(tmp_path: Path) -> None:
+    extra = [_row("e1", ""), _row("e2", "  \n\t")]
+    code, out = _run_cli(tmp_path, Fake(COSTS), extra_rows=extra)
+    assert code == 0
+    html = out.read_text(encoding="utf-8")
+    # The two errored rows plus the two empty ones; and 60 scorable records, not 62.
+    assert re.search(r"excluded from scoring \(errored or empty baseline\)</th><td>4</td>", html)
+    assert re.search(r"Records scored in the search</th><td>30</td>", html)

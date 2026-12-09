@@ -195,7 +195,7 @@ def test_report_names_dropped_prompt_variants(tmp_path: Path) -> None:
 
 def test_report_states_the_errored_record_count(tmp_path: Path) -> None:
     html = _render(tmp_path, PASSING, errored_records=4)
-    assert "Records excluded from scoring (errored)</th><td>4</td>" in html
+    assert "Records excluded from scoring (errored or empty baseline)</th><td>4</td>" in html
 
 
 def test_candidate_over_the_latency_ceiling_is_marked_failed(tmp_path: Path) -> None:
