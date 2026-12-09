@@ -5,6 +5,11 @@
 through a local Ollama `llama3.2:latest` at temperature 0. No hosted provider was used.
 
 - `email_ai_extraction_traffic.jsonl` — `id`, `text`, `output`, `errored` per record.
+- `email_ai_extraction_traffic_with_defaults.jsonl` — the same 150 ids and texts, with `output`
+  serialised by the default `model_dump_json()` (pydantic's filled-in defaults included) instead
+  of `model_dump_json(exclude_unset=True)`. It is the shape of the first capture, whose control
+  scored 0.00 (intervention 3 in `docs/first-run.md`). It exists to document that
+  intervention and is pinned by a test in `tests/test_end_to_end.py`; it is not for replay.
 - `email_ai_extraction_call.json` — the real prompt (taxonomy filled in, `{{text}}` as the
   placeholder), the model, and the `RecordDraft` JSON schema passed as Ollama's `format`.
 - `email_ai_extraction_config.yaml` — the run configuration used for the first real run.

@@ -78,8 +78,9 @@ def make_document(rng: random.Random, index: int) -> str:
         index: Position in the corpus; seeds a unique reference number.
 
     Returns:
-        A plain-text invoice, receipt, utility bill or delivery note. In the committed
-        corpus 60 of 150 (40%) are in Hindi or Gujarati.
+        A plain-text invoice, receipt, utility bill or delivery note. Roughly one in
+        three are Hindi or Gujarati in expectation (weights 4:1:1); the seeded committed
+        corpus drew 60 of 150.
     """
     lang = rng.choices(["en", "hi", "gu"], weights=[4, 1, 1])[0]
     kind = KINDS[index % len(KINDS)]

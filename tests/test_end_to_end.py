@@ -9,9 +9,13 @@ from typing import Any
 import yaml
 
 from promptcut.cli import main
+from promptcut.fieldspec import infer
+from promptcut.scoring import compare
+from promptcut.search import _control_failure_summary
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TRAFFIC = FIXTURES / "email_ai_extraction_traffic.jsonl"
+WITH_DEFAULTS = FIXTURES / "email_ai_extraction_traffic_with_defaults.jsonl"
 CALL_DEF = FIXTURES / "email_ai_extraction_call.json"
 CONFIG = FIXTURES / "email_ai_extraction_config.yaml"
 DEVANAGARI = re.compile("[ऀ-ॿ]")
@@ -88,3 +92,22 @@ def test_a_candidate_that_differs_everywhere_is_not_recommended(tmp_path: Path) 
     report = _run_cli(tmp_path, _replay(candidate_matches_baseline=False))
     assert "No candidate qualified." in report
     assert "Recommended:" not in report
+
+
+def test_pydantic_defaults_in_the_log_fail_the_control_on_counterparty_and_doc_date() -> None:
+    """Pin the first-run.md claim about intervention 3 to the committed with-defaults capture."""
+    final = _rows()[:75]
+    with_defaults = {
+        row["id"]: row["output"]
+        for row in (
+            json.loads(line) for line in WITH_DEFAULTS.read_text(encoding="utf-8").splitlines()
+        )
+    }
+    spec = infer([row["output"] for row in _rows()])
+    scores = [
+        compare(with_defaults[row["id"]], row["output"], spec, None, record_id=row["id"])
+        for row in final
+    ]
+    summary = _control_failure_summary(scores)
+    assert "counterparty (75 of 75 records)" in summary
+    assert "doc_date (75 of 75 records)" in summary
