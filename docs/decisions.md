@@ -206,11 +206,18 @@ running the code path myself [20, 42].
 
 ## What has not been done
 
-- **No LICENSE file.** Blocker before any public push. Apache-2.0 is what the
-  design doc recommends.
-- **`tests/fixtures/email_ai_extraction_call.json` contains email-ai's
-  production extraction prompt verbatim**, and promptcut's public half is
-  intended for GitHub. That is your call, and I have not made it.
+- **No LICENSE file.** Settled 2026-12-09: Apache-2.0, as the design doc
+  recommends, with you named as the copyright holder. Change it now if you want
+  an entity instead; nobody has forked yet, so it costs one commit.
+- **`tests/fixtures/email_ai_extraction_call.json` held email-ai's production
+  extraction prompt verbatim.** Replaced 2026-12-09 with a synthetic prompt of
+  the same shape, and scrubbed from the whole branch with `git filter-branch`
+  before the first push — so it was never published. No test reads the prompt's
+  text (`--call-def` is passed through to the CLI, and the replay harness keys
+  on the recorded text/output pairs), so all 340 tests still pass. The traffic
+  fixtures were always synthetic documents. The local branch
+  `backup/pre-prompt-scrub` still holds the original history: delete it once you
+  are satisfied, and never push it.
 - **No paid run against hosted models**, and no run on a corpus large enough
   that a holdout actually happens. The first real run had 150 records, nothing
   qualified, and no holdout was ever scored. Everything in section 1 above is
