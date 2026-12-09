@@ -262,6 +262,35 @@ the search and fails the holdout, it is reported as a failure.
 This roughly doubles the records needed and raises run cost. That is the price
 of the anti-goal, and the anti-goal is the product.
 
+### Amendment, 2026-12-09: the holdout's floor is paired
+
+The spec above says the floor is relative to the control but does not say
+which records that control ran on. Shipping it with the search partition's
+floor applied to the holdout was a mistake: the two percentages the
+recommendation turns on then come from different record sets, so the search
+partition's own sampling noise decides the one verdict that reaches the
+client, in either direction.
+
+**The control is therefore replayed on the holdout partition as well**, and a
+recommendation must clear `control_holdout.accuracy * floor`. Both sides of
+that comparison are scored on the same records, and the report states the
+record-by-record disagreement — how many records each configuration
+reproduced and the other did not — rather than two percentages drawn from
+different samples.
+
+Cost: one extra control run, and only when a candidate passed the search and
+earned a re-score. A run where nothing qualifies costs exactly what it did
+before. Simulation over the plausible range of holdout sizes put this ahead of
+the unpaired rule on both error directions at once — it lets fewer regressions
+through *and* rejects fewer genuinely equal candidates — which is why it was
+taken rather than the stricter interval gate that was also considered and
+rejected for refusing roughly 85% of candidates that were in fact as good as
+the control.
+
+The minimum-control-accuracy guard applies to this control too. A floor
+derived from a control that cannot reproduce its own logged outputs passes
+anything, and that is as true on the holdout as on the search partition.
+
 ### Field specification for structured output
 
 Naive exact match on production JSON reports a regression on nearly every

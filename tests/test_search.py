@@ -278,16 +278,17 @@ def test_every_run_gets_its_own_workdir(tmp_path: Path) -> None:
     plans = {CONTROL_MODEL: Plan(1.0), "openai:a": Plan(1.0), "openai:b": Plan(1.0)}
     fake = Fake(plans, _holdout_ids(corpus))
     _search(corpus, fake, [_candidate("a"), _candidate("b")])
-    assert len(fake.workdirs) == 4  # control, two candidates, holdout
-    assert len(set(fake.workdirs)) == 4
+    assert len(fake.workdirs) == 5  # control, two candidates, paired control, holdout
+    assert len(set(fake.workdirs)) == 5
 
 
-def test_spend_counts_the_control_the_candidates_and_the_holdout(tmp_path: Path) -> None:
+def test_spend_counts_both_controls_the_candidates_and_the_holdout(tmp_path: Path) -> None:
     corpus = _corpus(tmp_path)
     plans = {CONTROL_MODEL: Plan(1.0, cost=0.002), "openai:a": Plan(1.0, cost=0.001)}
     fake = Fake(plans, _holdout_ids(corpus))
     outcome = _search(corpus, fake, [_candidate("a")])
-    assert outcome.spend_usd == pytest.approx(0.2 + 0.1 + 0.1)
+    # 100 records a partition: control 0.2, candidate 0.1, paired control 0.2, holdout 0.1.
+    assert outcome.spend_usd == pytest.approx(0.2 + 0.1 + 0.2 + 0.1)
 
 
 def test_judge_is_passed_through_to_scoring(tmp_path: Path) -> None:
@@ -458,3 +459,98 @@ def test_control_failure_summary_orders_ties_by_field_name() -> None:
 
 def test_control_failure_summary_is_empty_when_nothing_failed() -> None:
     assert _control_failure_summary([RecordScore("r0", True, [])]) == ""
+
+
+def test_holdout_floor_comes_from_the_control_on_the_holdout_records(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    # The control reproduces itself perfectly on the search records and only 60% on the
+    # held-out ones. A floor carried over from the search partition would demand 95% there.
+    plans = {
+        CONTROL_MODEL: Plan(1.0, holdout_accuracy=0.60),
+        "openai:a": Plan(1.0, holdout_accuracy=0.60),
+    }
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], floor=0.95)
+    assert outcome.control_holdout is not None
+    assert outcome.control_holdout.accuracy == pytest.approx(0.60)
+    assert outcome.holdout is not None
+    assert outcome.holdout.accuracy == pytest.approx(0.60)
+    # 0.60 >= 0.60 * 0.95: the candidate matched the control on the records both were scored on.
+    assert outcome.recommended is not None
+
+
+def test_candidate_above_the_search_floor_but_below_the_holdouts_own_is_refused(
+    tmp_path: Path,
+) -> None:
+    corpus = _corpus(tmp_path)
+    # The mirror image: a noisy search partition sets a low floor, and the held-out records
+    # show the unchanged pipeline doing far better than the candidate on the same records.
+    plans = {
+        CONTROL_MODEL: Plan(0.60, holdout_accuracy=1.0),
+        "openai:a": Plan(0.60, holdout_accuracy=0.80),
+    }
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], floor=0.95)
+    # The search floor was 0.57 and the holdout scored 0.80, so a search-partition floor would
+    # have recommended a candidate the control beat by twenty points on those very records.
+    assert outcome.control.accuracy * 0.95 < 0.80
+    assert outcome.holdout is not None
+    assert outcome.holdout.accuracy == pytest.approx(0.80)
+    assert outcome.recommended is None
+
+
+def test_control_that_cannot_reproduce_itself_on_the_holdout_is_refused(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    plans = {
+        CONTROL_MODEL: Plan(1.0, holdout_accuracy=0.0),
+        "openai:a": Plan(1.0, holdout_accuracy=1.0),
+    }
+    fake = Fake(plans, _holdout_ids(corpus))
+    with pytest.raises(ControlTooNoisy) as excinfo:
+        _search(corpus, fake, [_candidate("a")])
+    message = str(excinfo.value)
+    assert "held-out" in message and "0.00" in message
+    holdout_size = len(corpus.split(HOLDOUT_FRACTION, SEED)[1])
+    assert f"answer ({holdout_size} of {holdout_size} records)" in message
+    # Refused before the winner's re-score was paid for: control, candidate, paired control.
+    assert [model for model, _, _ in fake.runs] == [CONTROL_MODEL, "openai:a", CONTROL_MODEL]
+
+
+def test_search_partition_refusal_names_the_search_records(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    fake = Fake({CONTROL_MODEL: Plan(0.1), "openai:a": Plan(1.0)}, _holdout_ids(corpus))
+    with pytest.raises(ControlTooNoisy) as excinfo:
+        _search(corpus, fake, [_candidate("a")])
+    assert "search records" in str(excinfo.value)
+
+
+def test_no_paired_control_is_run_when_no_candidate_passed(tmp_path: Path) -> None:
+    corpus = _corpus(tmp_path)
+    plans = {CONTROL_MODEL: Plan(1.0), "openai:a": Plan(0.5)}
+    fake = Fake(plans, _holdout_ids(corpus))
+    outcome = _search(corpus, fake, [_candidate("a")], floor=0.95)
+    assert outcome.recommended is None and outcome.holdout is None
+    assert outcome.control_holdout is None
+    assert [model for model, _, _ in fake.runs] == [CONTROL_MODEL, "openai:a"]
+
+
+@pytest.mark.parametrize(
+    ("holdout", "control_holdout"),
+    [("set", None), (None, "set")],
+)
+def test_outcome_refuses_a_holdout_and_its_control_apart(
+    holdout: str | None, control_holdout: str | None
+) -> None:
+    result = CandidateResult.from_scores(
+        _candidate("a"), [RecordScore("r0", True, [])], cost_usd=0.0, latency_p50_ms=1.0
+    )
+    with pytest.raises(ValueError, match="present together"):
+        SearchOutcome(
+            result,
+            [],
+            None,
+            result if holdout else None,
+            result if control_holdout else None,
+            0.0,
+            "exhausted",
+        )

@@ -126,7 +126,8 @@ def test_cli_run_writes_a_report(tmp_path: Path) -> None:
     assert CANDIDATE_MODEL in html
     # 30 search records, 30 held out: $0.001000 a call against $0.000200 over 100,000 calls.
     assert "100,000" in html and "$80.00" in html
-    assert fake.models == [CONTROL_MODEL, CANDIDATE_MODEL, CANDIDATE_MODEL]
+    # Control on the search records, the candidate, then both again on the held-out ones.
+    assert fake.models == [CONTROL_MODEL, CANDIDATE_MODEL, CONTROL_MODEL, CANDIDATE_MODEL]
 
 
 def test_cli_reports_ambiguous_schema_with_the_column_list(

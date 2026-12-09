@@ -51,13 +51,49 @@ SEARCHED = _result(
 HOLDOUT = _result(
     "cheap", 30, cost_usd=0.06, differing=3, latency_ms=120.0, failed_fields=["answer"]
 )
-PASSING = SearchOutcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted")
+# The control replayed on the holdout's own records: 30 records at the same 90% as the search
+# control, so the holdout floor matches the search floor unless a test moves one of them.
+CONTROL_HOLDOUT = _result("control", 30, cost_usd=0.30, differing=3, latency_ms=200.0)
+
+
+def _outcome(
+    control: CandidateResult,
+    searched: list[CandidateResult],
+    recommended: CandidateResult | None,
+    holdout: CandidateResult | None,
+    spend: float,
+    stopped: str,
+    control_holdout: CandidateResult | None = None,
+) -> SearchOutcome:
+    """Build an outcome, pairing any holdout with a control scored on the same records.
+
+    Args:
+        control: The control on the search partition.
+        searched: The candidates replayed during the search.
+        recommended: The holdout result when it qualified, else None.
+        holdout: The winner's holdout re-score, or None when nothing was re-scored.
+        spend: What the run spent.
+        stopped: Why the search stopped.
+        control_holdout: The paired control, defaulting to CONTROL_HOLDOUT whenever a holdout
+            is present, because SearchOutcome refuses one of the two without the other.
+
+    Returns:
+        The outcome, with the holdout pairing invariant satisfied.
+    """
+    if holdout is not None and control_holdout is None:
+        control_holdout = CONTROL_HOLDOUT
+    return SearchOutcome(
+        control, searched, recommended, holdout, control_holdout, spend, stopped
+    )
+
+
+PASSING = _outcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "exhausted")
 FAILING = _result(
     "cheap", 70, cost_usd=0.14, differing=21, latency_ms=120.0, failed_fields=["answer"]
 )
 # holdout is None exactly when nothing passed the search, so the candidate here must fail.
-NOTHING_QUALIFIED = SearchOutcome(CONTROL, [FAILING], None, None, 0.84, "exhausted")
-LOST_THE_HOLDOUT = SearchOutcome(
+NOTHING_QUALIFIED = _outcome(CONTROL, [FAILING], None, None, 0.84, "exhausted")
+LOST_THE_HOLDOUT = _outcome(
     CONTROL,
     [SEARCHED],
     None,
@@ -124,7 +160,7 @@ def test_saving_is_computed_per_call_not_from_partition_totals(tmp_path: Path) -
 
 def test_equal_cost_per_call_reports_no_saving(tmp_path: Path) -> None:
     holdout = _result("cheap", 30, cost_usd=0.30, differing=3, latency_ms=120.0)
-    outcome = SearchOutcome(CONTROL, [SEARCHED], holdout, holdout, 1.14, "exhausted")
+    outcome = _outcome(CONTROL, [SEARCHED], holdout, holdout, 1.14, "exhausted")
     html = _render(tmp_path, outcome)
     assert "no saving" in html.lower()
     assert "57.1" not in html  # ($0.70 - $0.30) / $0.70
@@ -169,7 +205,7 @@ def test_report_shows_sample_diffs_for_each_regressing_candidate(tmp_path: Path)
 
 def test_whole_output_difference_is_not_rendered_as_zero_fields_failed(tmp_path: Path) -> None:
     searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=[])
-    outcome = SearchOutcome(CONTROL, [searched], None, None, 0.84, "exhausted")
+    outcome = _outcome(CONTROL, [searched], None, None, 0.84, "exhausted")
     html = _render(tmp_path, outcome)
     assert "whole output differed" in html
     assert "0 fields" not in html
@@ -207,7 +243,7 @@ def test_candidate_over_the_latency_ceiling_is_marked_failed(tmp_path: Path) -> 
 def test_client_text_is_escaped_rather_than_rendered(tmp_path: Path) -> None:
     evil = '<script>alert("x")</script>'
     searched = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=[evil])
-    outcome = SearchOutcome(CONTROL, [searched], None, None, 0.84, "exhausted")
+    outcome = _outcome(CONTROL, [searched], None, None, 0.84, "exhausted")
     spec = FieldSpec({evil: FieldRule.IGNORE}, {}, set())
     html = _render(tmp_path, outcome, spec=spec, undeclared_fields=[evil])
     assert evil not in html
@@ -253,10 +289,10 @@ def test_a_fully_shown_sample_does_not_claim_records_were_withheld(tmp_path: Pat
     few = _result("cheap", 70, cost_usd=0.14, differing=3, failed_fields=["answer"])
     many = _result("cheap", 70, cost_usd=0.14, differing=7, failed_fields=["answer"])
     assert "Showing the first" not in _render(
-        tmp_path, SearchOutcome(CONTROL, [few], None, None, 0.84, "exhausted")
+        tmp_path, _outcome(CONTROL, [few], None, None, 0.84, "exhausted")
     )
     assert "Showing the first 5" in _render(
-        tmp_path, SearchOutcome(CONTROL, [many], None, None, 0.84, "exhausted")
+        tmp_path, _outcome(CONTROL, [many], None, None, 0.84, "exhausted")
     )
 
 
@@ -290,13 +326,17 @@ def test_the_holdout_row_carries_its_own_label_records_and_figures(tmp_path: Pat
     rows = _section_rows(_render(tmp_path, PASSING), "Every configuration this run measured")
     assert list(rows) == [
         "Configuration",
-        "control (your unchanged configuration)",
+        "control (your unchanged configuration, search records)",
+        "control (your unchanged configuration, held-out records)",
         "cheap",
         "cheap (holdout re-score)",
     ]
     # Configuration, Model, Accuracy, Records, Cost per call, Median latency, Verdict.
-    assert rows["control (your unchanged configuration)"][1:] == [
-        "openai:control", "90.0%", "70", "$0.010000", "200 ms", "sets the floor"
+    assert rows["control (your unchanged configuration, search records)"][1:] == [
+        "openai:control", "90.0%", "70", "$0.010000", "200 ms", "sets the search floor"
+    ]
+    assert rows["control (your unchanged configuration, held-out records)"][1:] == [
+        "openai:control", "90.0%", "30", "$0.010000", "200 ms", "sets the holdout floor"
     ]
     assert rows["cheap"][1:] == [
         "openai:cheap", "90.0%", "70", "$0.002000", "120 ms", "pass"
@@ -335,8 +375,11 @@ def test_the_recommendation_discloses_the_holdout_interval_and_the_different_rec
     # 27 of 30: the Wilson 95% interval, computed independently of the code under test.
     assert "Held-out accuracy 90.0% (27 of 30 records)" in text
     assert "binomial 95% interval of 74.4% to 96.5%" in text
-    assert "measured on 70 different records, which do not overlap the held-out ones" in text
-    assert "not a like-for-like comparison" in text
+    # The floor and the candidate are now scored on one record set, so the comparison holds.
+    assert "Your unchanged configuration scored 90.0% on those same 30 records" in text
+    assert "the two percentages are a like-for-like comparison" in text
+    assert "not a like-for-like comparison" not in text
+    assert "different records, which do not overlap the held-out ones" not in text
     # (96.5 - 74.4) / 2 = 11 points: what a holdout this size can resolve, and what it cannot.
     assert "A holdout of 30 records can only tell accuracies apart that differ by roughly" in text
     assert "roughly 11 percentage points either way" in text
@@ -348,7 +391,11 @@ def test_the_recommendation_discloses_the_holdout_interval_and_the_different_rec
 def test_no_lower_bound_warning_when_the_interval_clears_the_floor(tmp_path: Path) -> None:
     big_control = _result("control", 2000, cost_usd=20.0, differing=200)
     big_holdout = _result("cheap", 2000, cost_usd=4.0, differing=200, latency_ms=120.0)
-    outcome = SearchOutcome(big_control, [SEARCHED], big_holdout, big_holdout, 24.0, "exhausted")
+    # Paired on the same 2000 records, so the floor comes from the partition being judged.
+    big_paired = _result("control", 2000, cost_usd=20.0, differing=200)
+    outcome = _outcome(
+        big_control, [SEARCHED], big_holdout, big_holdout, 24.0, "exhausted", big_paired
+    )
     text = re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.98))
     assert "binomial 95% interval of 88.6% to 91.2%" in text
     assert "88.2%" in text and "below the effective floor" not in text  # 88.6% clears 88.2%
@@ -368,7 +415,7 @@ def test_no_candidate_qualified_names_which_of_the_two_reasons_it_was(tmp_path: 
 def test_a_latency_only_exclusion_does_not_blame_accuracy(tmp_path: Path) -> None:
     # 94.3% clears the 88.2% floor comfortably; only the 1,500 ms ceiling excluded it.
     slow = _result("c4", 70, cost_usd=0.14, differing=4, latency_ms=1900.0)
-    outcome = SearchOutcome(CONTROL, [slow], None, None, 0.84, "exhausted")
+    outcome = _outcome(CONTROL, [slow], None, None, 0.84, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
     assert "held the accuracy floor" in html and "1,500 ms" in html
     assert "Accuracy is not the problem" in html
@@ -379,7 +426,7 @@ def test_a_holdout_excluded_only_on_latency_is_not_called_a_winners_curse(
     tmp_path: Path,
 ) -> None:
     slow = _result("c4", 30, cost_usd=0.06, differing=2, latency_ms=1900.0)
-    outcome = SearchOutcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
+    outcome = _outcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
     assert "winner's curse" not in html
     assert "excluded only for its median latency of 1,900 ms" in html
@@ -410,7 +457,7 @@ def test_an_inferred_spec_is_not_described_as_something_the_client_declared(
 
 
 def test_a_budget_stop_does_not_claim_every_variant_was_replayed(tmp_path: Path) -> None:
-    stopped = SearchOutcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "budget")
+    stopped = _outcome(CONTROL, [SEARCHED], HOLDOUT, HOLDOUT, 0.90, "budget")
     html = _render(tmp_path, stopped)
     assert "the budget stopped the search" in html
     assert "every one was replayed" not in html
@@ -433,7 +480,7 @@ def test_every_interpolated_value_is_escaped(tmp_path: Path) -> None:
     control = _hostile_result(10)
     result = _hostile_result(10)
     spec = FieldSpec({EVIL: FieldRule.IGNORE}, {}, set())
-    recommended = SearchOutcome(control, [result], result, result, 0.9, "exhausted")
+    recommended = _outcome(control, [result], result, result, 0.9, "exhausted")
     html = _render(
         tmp_path,
         recommended,
@@ -447,7 +494,7 @@ def test_every_interpolated_value_is_escaped(tmp_path: Path) -> None:
 
 def test_the_holdout_failure_sentence_escapes_its_candidate_id(tmp_path: Path) -> None:
     result = _hostile_result(10)
-    lost = SearchOutcome(CONTROL, [result], None, result, 0.9, "exhausted")
+    lost = _outcome(CONTROL, [result], None, result, 0.9, "exhausted")
     assert EVIL not in _render(tmp_path, lost)
 
 
@@ -472,7 +519,7 @@ def test_failing_the_search_and_having_a_gate_to_name_are_the_same_thing(
 
 
 def test_a_budget_stop_before_the_first_candidate_explains_the_spend(tmp_path: Path) -> None:
-    nothing_tried = SearchOutcome(CONTROL, [], None, None, 0.70, "budget")
+    nothing_tried = _outcome(CONTROL, [], None, None, 0.70, "budget")
     html = _render(tmp_path, nothing_tried)
     assert "No candidate was tried at all" in html
     assert "The control ran and consumed the budget" in html
@@ -488,7 +535,7 @@ def test_a_budget_stop_before_the_first_candidate_explains_the_spend(tmp_path: P
 def test_a_mixed_failure_does_not_blame_accuracy_for_the_whole_field(tmp_path: Path) -> None:
     missed_floor = _result("c1", 70, cost_usd=0.14, differing=21, latency_ms=120.0)
     too_slow = _result("c2", 70, cost_usd=0.14, differing=4, latency_ms=1900.0)
-    outcome = SearchOutcome(CONTROL, [missed_floor, too_slow], None, None, 0.84, "exhausted")
+    outcome = _outcome(CONTROL, [missed_floor, too_slow], None, None, 0.84, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
     assert "No configuration cleared both gates during the search" in html
     # c2 did hold the floor, so neither blanket sentence is true of this run.
@@ -498,7 +545,7 @@ def test_a_mixed_failure_does_not_blame_accuracy_for_the_whole_field(tmp_path: P
 
 def test_a_holdout_failing_both_gates_claims_neither_as_the_cause(tmp_path: Path) -> None:
     both = _result("c4", 30, cost_usd=0.06, differing=15, latency_ms=1900.0)
-    outcome = SearchOutcome(CONTROL, [SEARCHED], None, both, 0.90, "exhausted")
+    outcome = _outcome(CONTROL, [SEARCHED], None, both, 0.90, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.0)
     assert "did not qualify on held-out records" in html
     assert "50.0% accuracy at 1,900 ms median latency" in html
@@ -509,7 +556,7 @@ def test_a_holdout_failing_both_gates_claims_neither_as_the_cause(tmp_path: Path
 def test_two_latencies_that_differ_are_not_printed_as_the_same_number(tmp_path: Path) -> None:
     # Rounded to whole milliseconds both read "1,500 ms", an equation that does not reconcile.
     slow = _result("c4", 30, cost_usd=0.06, differing=2, latency_ms=1500.4)
-    outcome = SearchOutcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
+    outcome = _outcome(CONTROL, [SEARCHED], None, slow, 0.90, "exhausted")
     html = _render(tmp_path, outcome, latency_ceiling_ms=1500.2)
     assert "1,500.4 ms against your ceiling of 1,500.2 ms" in html
 
@@ -525,3 +572,53 @@ def test_a_failed_publish_leaves_no_scratch_file_behind(
     with pytest.raises(OSError):
         render(PASSING, monthly_calls=None, out=out, floor=0.98, spec=SPEC)
     assert list(tmp_path.iterdir()) == []  # neither the report nor the scratch file beside it
+
+
+def _paired(name: str, equivalents: Sequence[bool], *, cost_usd: float = 0.06) -> CandidateResult:
+    """Build a result whose records pass or fail exactly as listed, id by id."""
+    return CandidateResult.from_scores(
+        _candidate(name),
+        [
+            RecordScore(f"r{i:03d}", ok, [] if ok else ["answer"])
+            for i, ok in enumerate(equivalents)
+        ],
+        cost_usd=cost_usd,
+        latency_p50_ms=120.0,
+    )
+
+
+def test_the_recommendation_reports_the_record_by_record_disagreement(tmp_path: Path) -> None:
+    # 30 held-out records: 20 both reproduce, 6 only the control, 3 only the candidate, 1 neither.
+    control_holdout = _paired("control", [True] * 26 + [False] * 4, cost_usd=0.30)
+    holdout = _paired("cheap", [True] * 20 + [False] * 6 + [True] * 3 + [False])
+    outcome = _outcome(
+        CONTROL, [SEARCHED], holdout, holdout, 0.90, "exhausted", control_holdout
+    )
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, outcome, floor=0.8)))
+    assert "both reproduced your logged output on 20" in text
+    assert "6 were reproduced by your unchanged configuration but not by the candidate" in text
+    assert "3 the other way round" in text
+    assert "Those 6 are the regression this run actually measured" in text
+
+
+def test_the_holdout_verdict_uses_the_holdout_floor_not_the_search_floor(
+    tmp_path: Path,
+) -> None:
+    # Search control 90% -> search floor 88.2%. Paired control 50% -> holdout floor 49%.
+    paired = _paired("control", [True] * 15 + [False] * 15, cost_usd=0.30)
+    holdout = _paired("cheap", [True] * 18 + [False] * 12)
+    outcome = _outcome(CONTROL, [SEARCHED], holdout, holdout, 0.90, "exhausted", paired)
+    rows = _section_rows(
+        _render(tmp_path, outcome, floor=0.98), "Every configuration this run measured"
+    )
+    # 60% is under the search partition's floor and over the floor its own records set.
+    assert rows["cheap (holdout re-score)"][2] == "60.0%"
+    assert rows["cheap (holdout re-score)"][-1] == "pass"
+    assert rows["cheap"][-1] == "pass"
+
+
+def test_both_floors_are_shown_with_the_records_each_was_measured_on(tmp_path: Path) -> None:
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", _render(tmp_path, PASSING, floor=0.98)))
+    assert "Control accuracy 90.0% over 70 search records. Search floor 88.2%" in text
+    assert "scored 90.0% on the 30 held-out records" in text
+    assert "the floor the recommendation had to clear was 88.2%" in text

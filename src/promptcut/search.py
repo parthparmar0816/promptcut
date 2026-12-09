@@ -15,11 +15,19 @@ above zero, so replaying their unchanged configuration against its own logs does
 unchanged call definition replayed on the search partition. The floor a candidate must clear
 is ``control.accuracy * floor``, never an absolute number.
 
-The winner is re-scored on a holdout. Scoring many candidates against one record set and
-reporting the best is a winner's curse: the top scorer is partly lucky, and luck looks exactly
-like quality. The cheapest passing candidate is therefore replayed on a partition the search
-never touched, and that holdout score is the one reported. A candidate that wins the search and
-fails the holdout is reported as a failure, not as a recommendation.
+The winner is re-scored on a holdout, against a control re-scored on the same records. Scoring
+many candidates against one record set and reporting the best is a winner's curse: the top
+scorer is partly lucky, and luck looks exactly like quality. The cheapest passing candidate is
+therefore replayed on a partition the search never touched, and that holdout score is the one
+reported. A candidate that wins the search and fails the holdout is reported as a failure, not
+as a recommendation.
+
+The holdout's floor is measured on the holdout's own records. The control runs twice: once on
+the search partition to set the floor the search uses, and once on the holdout to set the floor
+the recommendation must clear. A floor carried over from the search partition would import that
+partition's sampling noise into the one decision that reaches the client, and the two
+percentages being compared would come from different records. Scoring both on the same records
+removes that noise from the comparison rather than disclosing it.
 """
 
 import math
@@ -79,6 +87,31 @@ def _control_failure_summary(scores: list[RecordScore]) -> str:
     return " ".join(parts)
 
 
+def _control_too_noisy(
+    control: CandidateResult, minimum: float, partition: str
+) -> ControlTooNoisy:
+    """Build the refusal for a control that could not reproduce its own logged outputs.
+
+    Args:
+        control: The control's result on the partition it ran on.
+        minimum: The accuracy the control had to reach for its floor to mean anything.
+        partition: Which records it ran on, named in the message because the control runs on
+            both partitions and a reader needs to know which floor could not be set.
+
+    Returns:
+        The exception to raise, carrying the measured accuracy and, where there is one, the
+        count of which fields failed.
+    """
+    first = (
+        f"on the {partition} records the unchanged pipeline reproduced only "
+        f"{control.accuracy:.2f} of its own logged outputs, below the minimum "
+        f"{minimum:.2f}, so a floor relative to it cannot tell a good candidate from a "
+        "coin flip."
+    )
+    evidence = _control_failure_summary(control.scores)
+    return ControlTooNoisy(f"{first} {evidence}" if evidence else first)
+
+
 @dataclass
 class SearchOutcome:
     """Everything one search measured, and what it is willing to recommend.
@@ -91,7 +124,11 @@ class SearchOutcome:
             search-partition result, so reading its accuracy cannot report a winner's curse.
         holdout: The winner's holdout re-score, present whether or not it passed, and None
             when no candidate passed the search and nothing was re-scored.
-        spend_usd: Everything the run spent: control, candidates and the holdout re-score.
+        control_holdout: The unchanged call definition replayed on the holdout's own records,
+            which sets the floor the holdout had to clear. Present exactly when ``holdout``
+            is, since the two are scored on the same records and neither is read alone.
+        spend_usd: Everything the run spent: both control runs, the candidates and the
+            holdout re-score.
         stopped_reason: "budget" if the search stopped before trying every candidate,
             "exhausted" if it tried them all.
     """
@@ -100,8 +137,24 @@ class SearchOutcome:
     searched: list[CandidateResult]
     recommended: CandidateResult | None
     holdout: CandidateResult | None
+    control_holdout: CandidateResult | None
     spend_usd: float
     stopped_reason: str
+
+    def __post_init__(self) -> None:
+        """Reject a holdout score with no paired control, or a paired control with no score.
+
+        Raises:
+            ValueError: If exactly one of the two is present. A holdout accuracy whose floor
+                was measured on other records is the comparison this pairing exists to
+                remove, and nothing downstream should have to decide what to do with one.
+        """
+        if (self.holdout is None) != (self.control_holdout is None):
+            raise ValueError(
+                "holdout and control_holdout are present together or not at all; got "
+                f"holdout={'set' if self.holdout else 'none'} and "
+                f"control_holdout={'set' if self.control_holdout else 'none'}"
+            )
 
 
 def _score_run(
@@ -150,7 +203,9 @@ def _passes(
 
     Args:
         result: The result to test.
-        floor_accuracy: The already-multiplied floor, ``control.accuracy * floor``.
+        floor_accuracy: The already-multiplied floor for the partition this result was scored
+            on: the search's control sets it for searched candidates, the holdout's own
+            control for the holdout re-score.
         latency_ceiling_ms: Median latency a candidate may not exceed, or None for no ceiling.
 
     Returns:
@@ -188,9 +243,16 @@ def search(
     candidate that passes there is recommended. Nothing falls back to the least-bad candidate:
     the closest of a poor set is not a recommendation.
 
-    The holdout re-score is not charged against the budget and never skipped for it. Without it
-    there is no honest number to report, and a run that spent its budget and reported a
-    search-partition score would be the winner's curse the holdout exists to catch.
+    The holdout is judged against a floor measured on its own records. The control is replayed
+    on the holdout partition and the recommendation must clear ``control_holdout.accuracy *
+    floor``, not the floor the search used. Both sides of that comparison are then scored on
+    the same records, so the sampling noise of a particular partition cancels instead of
+    deciding the verdict.
+
+    The holdout re-score and its paired control are not charged against the budget and never
+    skipped for it. Without them there is no honest number to report, and a run that spent its
+    budget and reported a search-partition score would be the winner's curse the holdout exists
+    to catch.
 
     A holdout score is only meaningful for one fixed corpus. Splitting a grown corpus with the
     same seed reshuffles every record, so a record from a previously reported holdout can land
@@ -217,17 +279,20 @@ def search(
             the two cannot drift apart; injected so tests never shell out.
 
     Returns:
-        The control, every candidate run, the holdout verdict and the total spend. The control's
-        cost is measured on the search partition and a recommendation's on the holdout, so
-        compare the two per call rather than as totals.
+        Both control runs, every candidate run, the holdout verdict and the total spend. The
+        search control's cost is measured on the search partition and a recommendation's on the
+        holdout, so compare the two per call rather than as totals.
 
     Raises:
         ValueError: If candidates is empty, if floor is outside (0, 1], or if
             min_control_accuracy is not a finite number in [0, 1]. "No candidate qualified" for a
             search that tried nothing is indistinguishable from one that tried and failed.
         CorpusTooSmall: If either partition would hold too few records to be evidence.
-        ControlTooNoisy: If the control's accuracy is below min_control_accuracy. No outcome is
-            returned: a floor derived from such a control would pass anything.
+        ControlTooNoisy: If the control's accuracy is below min_control_accuracy on either
+            partition; the message names which one. No outcome is returned: a floor derived
+            from such a control would pass anything. The holdout's control is held to the same
+            minimum as the search's, because a near-zero floor passes anything wherever it is
+            measured.
         PromptfooError: If any run fails, aborting the whole search.
     """
     if not candidates:
@@ -257,13 +322,7 @@ def search(
 
         control = _run(control_candidate, search_records, CONTROL_ID)
         if control.accuracy < min_control_accuracy:
-            first = (
-                f"the unchanged pipeline reproduced only {control.accuracy:.2f} of its own "
-                f"logged outputs, below the minimum {min_control_accuracy:.2f}, so a floor "
-                "relative to it cannot tell a good candidate from a coin flip."
-            )
-            evidence = _control_failure_summary(control.scores)
-            raise ControlTooNoisy(f"{first} {evidence}" if evidence else first)
+            raise _control_too_noisy(control, min_control_accuracy, "search")
         floor_accuracy = control.accuracy * floor
         spend = control.cost_usd
         searched: list[CandidateResult] = []
@@ -277,10 +336,19 @@ def search(
             searched.append(result)
         passing = [r for r in searched if _passes(r, floor_accuracy, latency_ceiling_ms)]
         if not passing:
-            return SearchOutcome(control, searched, None, None, spend, stopped_reason)
+            return SearchOutcome(control, searched, None, None, None, spend, stopped_reason)
         # Ties go to the first in candidate order, so equal costs resolve the same every run.
         winner = min(passing, key=lambda r: r.cost_usd)
+        # The paired control runs before the winner, so a holdout whose floor cannot be set
+        # is refused without paying for the re-score that floor would have judged.
+        control_holdout = _run(control_candidate, holdout_records, "control-holdout")
+        spend += control_holdout.cost_usd
+        if control_holdout.accuracy < min_control_accuracy:
+            raise _control_too_noisy(control_holdout, min_control_accuracy, "held-out")
         holdout = _run(winner.candidate, holdout_records, "holdout")
         spend += holdout.cost_usd
-        recommended = holdout if _passes(holdout, floor_accuracy, latency_ceiling_ms) else None
-        return SearchOutcome(control, searched, recommended, holdout, spend, stopped_reason)
+        holdout_floor = control_holdout.accuracy * floor
+        recommended = holdout if _passes(holdout, holdout_floor, latency_ceiling_ms) else None
+        return SearchOutcome(
+            control, searched, recommended, holdout, control_holdout, spend, stopped_reason
+        )

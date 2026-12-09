@@ -96,20 +96,31 @@ def _regressions(result: CandidateResult) -> list[RecordScore]:
     return [s for s in result.scores if not s.equivalent]
 
 
-def _labelled(outcome: SearchOutcome) -> list[tuple[str, CandidateResult]]:
-    """Pair every replayed candidate with the label it is shown under.
+def _labelled(
+    outcome: SearchOutcome, search_floor: float, holdout_floor: float
+) -> list[tuple[str, CandidateResult, float]]:
+    """Pair every replayed candidate with its label and the floor its own partition set.
 
     Args:
         outcome: The search outcome.
+        search_floor: The already-multiplied floor measured on the search partition.
+        holdout_floor: The already-multiplied floor measured on the holdout's own records.
 
     Returns:
         The searched candidates in run order, then the holdout re-score if one happened. The
         holdout carries the winner's id, so it is labelled apart from its search-partition row.
+        Each row carries the floor of the partition it was scored on, so no verdict is decided
+        by a floor measured on records that row never saw.
     """
-    rows = [(r.candidate.candidate_id, r) for r in outcome.searched]
+    rows = [(r.candidate.candidate_id, r, search_floor) for r in outcome.searched]
     if outcome.holdout is not None:
-        rows.append((f"{outcome.holdout.candidate.candidate_id} (holdout re-score)",
-                     outcome.holdout))
+        rows.append(
+            (
+                f"{outcome.holdout.candidate.candidate_id} (holdout re-score)",
+                outcome.holdout,
+                holdout_floor,
+            )
+        )
     return rows
 
 
@@ -264,37 +275,66 @@ def _wilson_interval(correct: int, total: int) -> tuple[float, float]:
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
+def _paired_counts(control: CandidateResult, holdout: CandidateResult) -> tuple[int, int, int]:
+    """Count, record by record, where the control and the candidate disagreed.
+
+    Args:
+        control: The control replayed on the holdout's records.
+        holdout: The recommendation's result on those same records.
+
+    Returns:
+        Records only the control reproduced, records only the candidate reproduced, and records
+        both reproduced. A record with no counterpart in the control falls into none of the
+        three: without a pair it is evidence about neither configuration.
+    """
+    by_id = {s.record_id: s.equivalent for s in control.scores}
+    only_control = sum(
+        1 for s in holdout.scores if by_id.get(s.record_id) is True and not s.equivalent
+    )
+    only_candidate = sum(
+        1 for s in holdout.scores if by_id.get(s.record_id) is False and s.equivalent
+    )
+    both = sum(1 for s in holdout.scores if by_id.get(s.record_id) is True and s.equivalent)
+    return only_control, only_candidate, both
+
+
 def _holdout_disclosure(
     control: CandidateResult, holdout: CandidateResult, floor_accuracy: float
 ) -> str:
     """Say what the holdout's accuracy can and cannot establish against the floor.
 
     Args:
-        control: The control, measured on the search partition.
-        holdout: The recommendation's result on the held-out partition.
-        floor_accuracy: The already-multiplied floor.
+        control: The control replayed on the holdout's own records, which set this floor.
+        holdout: The recommendation's result on those same held-out records.
+        floor_accuracy: The already-multiplied floor, measured on these records.
 
     Returns:
-        The holdout accuracy with its 95% interval, the statement that the control's accuracy
-        came from different records, and a warning when the interval's lower bound falls below
-        the effective floor. The warning never changes the verdict: it is the reader's to
-        weigh, not ours to withhold the result over.
+        The holdout accuracy with its 95% interval, the control's accuracy on the same records,
+        the record-by-record disagreement between the two, and a warning when the interval's
+        lower bound falls below the effective floor. The warning never changes the verdict: it
+        is the reader's to weigh, not ours to withhold the result over.
     """
     total = len(holdout.scores)
     correct = sum(s.equivalent for s in holdout.scores)
     low, high = _wilson_interval(correct, total)
+    only_control, only_candidate, both = _paired_counts(control, holdout)
     parts = [
         f"<p>Held-out accuracy <strong>{_pct(holdout.accuracy)}</strong> ({correct} of {total} "
-        f"records), with a binomial 95% interval of {_pct(low)} to {_pct(high)}. The control's "
-        f"{_pct(control.accuracy)} was measured on {len(control.scores)} different records, "
-        "which do not overlap the held-out ones, so the two percentages are <strong>not a "
-        "like-for-like comparison</strong>.</p>",
+        f"records), with a binomial 95% interval of {_pct(low)} to {_pct(high)}. Your unchanged "
+        f"configuration scored {_pct(control.accuracy)} on <strong>those same {total} "
+        "records</strong>, so the two percentages are a like-for-like comparison.</p>",
+        f"<p>Record by record: both reproduced your logged output on {both}; "
+        f"<strong>{only_control}</strong> were reproduced by your unchanged configuration but "
+        f"not by the candidate; {only_candidate} the other way round. Those "
+        f"{only_control} are the regression this run actually measured — the rest of any gap "
+        "between the two percentages is records that neither configuration reproduced, which "
+        "no change to your pipeline would have fixed.</p>",
         f'<p class="note">A holdout of {total} records can only tell accuracies apart that '
         f"differ by roughly {(high - low) / 2 * 100:.0f} percentage points either way. It "
         "can establish only that accuracy is probably no lower than the interval's lower "
         "bound, so it cannot show the candidate sits at or above the floor unless that bound "
-        "does. The floor itself is a fraction of a control accuracy that was measured on a sample "
-        "too.</p>",
+        "does. Scoring both on the same records removes the part of that uncertainty the two "
+        f"share; it does not remove the uncertainty of having only {total} records.</p>",
     ]
     if low < floor_accuracy:
         parts.append(
@@ -306,22 +346,34 @@ def _holdout_disclosure(
 
 
 def _headline(
-    outcome: SearchOutcome, floor: float, floor_accuracy: float, ceiling: float | None
+    outcome: SearchOutcome,
+    floor: float,
+    floor_accuracy: float,
+    holdout_floor: float,
+    ceiling: float | None,
 ) -> str:
     """Render the recommendation, or its explicit absence, beside the floor it had to clear.
 
     Args:
         outcome: What the search measured.
         floor: The share of the control's accuracy a candidate had to hold.
-        floor_accuracy: The already-multiplied floor.
+        floor_accuracy: The already-multiplied floor from the search partition.
+        holdout_floor: The already-multiplied floor from the holdout's own records, which is
+            the one a recommendation had to clear.
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
         The headline block: the recommendation or an explicit "No candidate qualified" with
-        the reason that actually applied, and the control's accuracy beside the effective
-        floor, since neither number means anything without the other.
+        the reason that actually applied, and each control's accuracy beside the floor it set,
+        since neither number means anything without the other.
+
+    Raises:
+        ValueError: If a holdout was scored without the control that sets its floor. The
+            outcome's own invariant forbids this; the check is here because report.py is
+            reached with outcomes this module did not build.
     """
     control = outcome.control
+    paired = outcome.control_holdout
     parts = ['<div class="headline">']
     recommended = outcome.recommended
     if recommended is None:
@@ -329,7 +381,7 @@ def _headline(
         if outcome.holdout is None:
             why = _why_none_passed(outcome.searched, floor_accuracy, ceiling)
         else:
-            why = _why_the_holdout_lost(outcome.holdout, floor_accuracy, ceiling)
+            why = _why_the_holdout_lost(outcome.holdout, holdout_floor, ceiling)
         # With nothing searched there is no candidate in the table for that tail to point at.
         tail = (
             " This run recommends no change, and the closest candidate in the table below is "
@@ -351,12 +403,22 @@ def _headline(
             f"<p>Median latency {recommended.latency_p50_ms:,g} ms against the control's "
             f"{control.latency_p50_ms:,g} ms.</p>"
         )
-        parts.append(_holdout_disclosure(control, recommended, floor_accuracy))
+        if paired is None:
+            raise ValueError("a holdout score cannot be reported without its paired control")
+        parts.append(_holdout_disclosure(paired, recommended, holdout_floor))
     parts.append(
         f"<p>Control accuracy <strong>{_pct(control.accuracy)}</strong> over "
-        f"{len(control.scores)} records. Effective floor "
+        f"{len(control.scores)} search records. Search floor "
         f"<strong>{_pct(floor_accuracy)}</strong> = {_pct(control.accuracy)} × {floor:g}.</p>"
     )
+    if paired is not None:
+        parts.append(
+            f"<p>The same configuration scored <strong>{_pct(paired.accuracy)}</strong> on the "
+            f"{len(paired.scores)} held-out records, so the floor the recommendation had to "
+            f"clear was <strong>{_pct(holdout_floor)}</strong> = {_pct(paired.accuracy)} × "
+            f"{floor:g}. A candidate is judged against the floor measured on the records it "
+            "was scored on, never against the other partition's.</p>"
+        )
     parts.append(
         '<p class="note">The floor is relative, never absolute. The control is your own '
         "unchanged configuration replayed against its own logged outputs, so the gap between "
@@ -434,19 +496,21 @@ def _projection(outcome: SearchOutcome, monthly_calls: int | None) -> str:
 
 
 def _candidate_table(
-    outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None
+    outcome: SearchOutcome, floor_accuracy: float, holdout_floor: float, ceiling: float | None
 ) -> str:
     """Render every run of this search as one row, costed per call.
 
     Args:
         outcome: What the search measured.
-        floor_accuracy: The already-multiplied floor.
+        floor_accuracy: The already-multiplied floor from the search partition.
+        holdout_floor: The already-multiplied floor from the holdout's own records.
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
-        The control's row, then every candidate and the holdout re-score, with a note saying
+        Both control rows, then every candidate and the holdout re-score, with a note saying
         why only the per-call column compares across rows and that a verdict covers the
-        records in its own row alone.
+        records in its own row alone. Each control is shown on the partition it ran on,
+        because the floor a row is judged against is the one measured beside it.
     """
     header = (
         "<tr><th>Configuration</th><th>Model</th><th class=\"num\">Accuracy</th>"
@@ -454,16 +518,26 @@ def _candidate_table(
         "<th class=\"num\">Median latency</th><th>Verdict</th></tr>"
     )
     control = outcome.control
-    rows = [
-        f"<tr><td><code>{_esc(control.candidate.candidate_id)}</code> (your unchanged "
-        f"configuration)</td><td><code>{_esc(control.candidate.model)}</code></td>"
-        f'<td class="num">{_pct(control.accuracy)}</td>'
-        f'<td class="num">{len(control.scores)}</td>'
-        f'<td class="num">{_rate(_per_call(control))}</td>'
-        f'<td class="num">{control.latency_p50_ms:,g} ms</td>'
-        "<td>sets the floor</td></tr>"
-    ]
-    for label, result in _labelled(outcome):
+
+    def _control_row(result: CandidateResult, where: str, verdict: str) -> str:
+        """Render one control run, named by the partition it ran on."""
+        return (
+            f"<tr><td><code>{_esc(result.candidate.candidate_id)}</code> (your unchanged "
+            f"configuration, {where})</td>"
+            f"<td><code>{_esc(result.candidate.model)}</code></td>"
+            f'<td class="num">{_pct(result.accuracy)}</td>'
+            f'<td class="num">{len(result.scores)}</td>'
+            f'<td class="num">{_rate(_per_call(result))}</td>'
+            f'<td class="num">{result.latency_p50_ms:,g} ms</td>'
+            f"<td>{verdict}</td></tr>"
+        )
+
+    rows = [_control_row(control, "search records", "sets the search floor")]
+    if outcome.control_holdout is not None:
+        rows.append(
+            _control_row(outcome.control_holdout, "held-out records", "sets the holdout floor")
+        )
+    for label, result, row_floor in _labelled(outcome, floor_accuracy, holdout_floor):
         rows.append(
             f"<tr><td><code>{_esc(label)}</code></td>"
             f"<td><code>{_esc(result.candidate.model)}</code></td>"
@@ -471,7 +545,7 @@ def _candidate_table(
             f'<td class="num">{len(result.scores)}</td>'
             f'<td class="num">{_rate(_per_call(result))}</td>'
             f'<td class="num">{result.latency_p50_ms:,g} ms</td>'
-            f"<td>{_verdict(result, floor_accuracy, ceiling)}</td></tr>"
+            f"<td>{_verdict(result, row_floor, ceiling)}</td></tr>"
         )
     ceiling_note = (
         f" A candidate whose median latency exceeded {ceiling:,g} ms fails whatever its "
@@ -636,12 +710,15 @@ def _diff_row(score: RecordScore) -> str:
     return f"<tr><td><code>{_esc(score.record_id)}</code></td><td>{what}</td></tr>"
 
 
-def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None) -> str:
+def _diffs(
+    outcome: SearchOutcome, floor_accuracy: float, holdout_floor: float, ceiling: float | None
+) -> str:
     """Render a sample of the records each candidate failed to reproduce.
 
     Args:
         outcome: What the search measured.
-        floor_accuracy: The already-multiplied floor.
+        floor_accuracy: The already-multiplied floor from the search partition.
+        holdout_floor: The already-multiplied floor from the holdout's own records.
         ceiling: The median latency a candidate may not exceed, or None.
 
     Returns:
@@ -650,7 +727,7 @@ def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None)
         these; we never overrule a flagged difference on their behalf.
     """
     blocks = []
-    for label, result in _labelled(outcome):
+    for label, result, row_floor in _labelled(outcome, floor_accuracy, holdout_floor):
         regressions = _regressions(result)
         if not regressions:
             continue
@@ -661,7 +738,7 @@ def _diffs(outcome: SearchOutcome, floor_accuracy: float, ceiling: float | None)
             f"<h3><code>{_esc(label)}</code></h3>\n"
             f"<p>{len(regressions)} of {len(result.scores)} records differed from the "
             f"baseline (accuracy {_pct(result.accuracy)}, "
-            f"{_verdict(result, floor_accuracy, ceiling)}).{sample}</p>\n"
+            f"{_verdict(result, row_floor, ceiling)}).{sample}</p>\n"
             "<table><tr><th>Record</th><th>What differed</th></tr>"
             f"{rows}</table>"
         )
@@ -711,7 +788,8 @@ def render(
     Args:
         outcome: What the search measured. ``outcome.recommended`` carries the **holdout**
             result while ``outcome.control`` was measured on the **search** partition, so the
-            two are only ever compared per call.
+            two are only ever compared per call. Accuracy comparisons against a recommendation
+            use ``outcome.control_holdout``, which ran on the holdout's own records.
         monthly_calls: The client's real monthly volume for this call site, or None. With
             None the report gives the measured per-call figures and no monthly one, rather
             than guessing a volume it cannot know.
@@ -734,6 +812,9 @@ def render(
         The path written.
     """
     floor_accuracy = outcome.control.accuracy * floor
+    paired = outcome.control_holdout
+    # Unused when no holdout ran; SearchOutcome ties the two together so it cannot be read.
+    holdout_floor = floor_accuracy if paired is None else paired.accuracy * floor
     # %Z derives the label from the aware datetime, so it cannot drift from the actual zone.
     generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M %Z")
     body = "\n".join(
@@ -741,12 +822,12 @@ def render(
             "<h1>promptcut: did this change cost you accuracy?</h1>",
             f'<p class="dateline">Generated <strong>{generated}</strong>. Every figure below '
             "comes from that single run; nothing here is updated afterwards.</p>",
-            _headline(outcome, floor, floor_accuracy, latency_ceiling_ms),
+            _headline(outcome, floor, floor_accuracy, holdout_floor, latency_ceiling_ms),
             _projection(outcome, monthly_calls),
-            _candidate_table(outcome, floor_accuracy, latency_ceiling_ms),
+            _candidate_table(outcome, floor_accuracy, holdout_floor, latency_ceiling_ms),
             _comparison_rules(spec, undeclared_fields, spec_was_inferred),
             _run_facts(outcome, errored_records, dropped_variants),
-            _diffs(outcome, floor_accuracy, latency_ceiling_ms),
+            _diffs(outcome, floor_accuracy, holdout_floor, latency_ceiling_ms),
         ]
     )
     document = (
