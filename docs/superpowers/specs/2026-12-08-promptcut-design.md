@@ -46,7 +46,9 @@ customer's pipeline**.
 2. Work with **no ground-truth labels**. Clients do not have them.
 3. Produce evidence legible to **whoever approves the spend**, not only to the
    engineer running it.
-4. Run **entirely on the client's machine**. Their data never moves.
+4. **The open-source core runs entirely on the client's machine.** Their data
+   never moves. This promise is unconditional and scoped to that core; see
+   *Tiers and the data promise*.
 5. Ship an **open-source core** that works with the user's own API keys.
 
 ## Non-goals (v1)
@@ -54,7 +56,8 @@ customer's pipeline**.
 - Not a gateway or proxy. Never in the request path.
 - Not an observability or tracing platform.
 - Not an absolute accuracy grader. See *The scoring decision*.
-- No hosted service.
+- No hosted service. (A v1 non-goal, not a permanent one: the paid tier is a
+  hosted service, and *Tiers and the data promise* says what that costs.)
 - No community eval-pack library.
 - No agent providers (Claude Code, Codex).
 - Not a chat interface over the product.
@@ -77,10 +80,12 @@ Things that would make this a failure even if it technically worked:
 ## Constraints
 
 - **No ground truth.** Scoring must be relative, not absolute.
-- **Client data is sensitive.** The tool runs on the client's machine and
-  sends nothing to us — ever, in the OSS core or the paid tier. It does send
-  their inputs to candidate model vendors under *the client's own API keys*,
-  which is unavoidable: replay is the method. See *Data flow* below.
+- **Client data is sensitive.** The open-source CLI runs on the client's
+  machine and sends nothing to us, ever. A hosted tier cannot make that promise
+  and must not be described as though it does — see *Tiers and the data
+  promise*. Either way the tool sends the client's inputs to candidate model
+  vendors under *the client's own API keys*, which is unavoidable: replay is the
+  method. See *Data flow* below.
 - **Foreign pipelines.** We are measuring code we did not write, in languages
   and frameworks we do not control. We see one call site's inputs, outputs,
   prompt and parameters — not the surrounding orchestration.
@@ -204,14 +209,14 @@ Logs alone are not replayable. A run needs **two artifacts**:
 2. **The call definition** — prompt template, model id, and parameters.
 
 The second is the client's IP and they are often reluctant to share it. The
-mitigating argument is real and should lead the conversation: it never leaves
-their machine, and the tool sends nothing to us.
+mitigating argument is real and should lead the conversation: with the
+open-source CLI it never leaves their machine, and the tool sends nothing to us.
 
 ### Data flow
 
 | Destination | Allowed |
 |---|---|
-| Us | **Never.** No telemetry, no uploads, in either tier |
+| Us | **Never** from the open-source CLI: no telemetry, no uploads. A hosted tier is a different answer — see *Tiers and the data promise* |
 | Candidate model vendors | Yes, under the client's own keys |
 | The judge model | Yes, same rule |
 | Local models (ollama et al.) | Yes |
@@ -428,6 +433,39 @@ Confirmed with the project owner.
 The savings guarantee is the structural anchor: it requires a human standing
 behind a number and therefore cannot be forked away.
 
+### Tiers and the data promise
+
+An earlier draft of this document promised the tool "sends nothing to us — ever,
+in the OSS core or the paid tier". The paid half of that is not keepable. Hosted
+and scheduled re-runs mean we receive the traffic we are asked to replay, and
+bring-your-own-key means we hold credentials that can spend the client's money.
+The promise is narrowed here rather than quietly dropped.
+
+| | Open-source CLI | Hosted tier |
+|---|---|---|
+| Client traffic | Never leaves their machine | Received, by definition |
+| Call definition (their IP) | Never leaves their machine | Received, by definition |
+| Provider API keys | Stay on their machine | Held, encrypted, to spend on their behalf |
+| Telemetry | None, ever | Must be specified before launch |
+
+The open-source promise stays unconditional. It is what makes the tool adoptable
+by a client who would never send a prompt to a vendor, and nothing in the hosted
+tier may weaken it.
+
+**Not yet decided**, and worth deciding before the hosted tier is built:
+
+1. **Amend and disclose.** The hosted tier states plainly what it receives and
+   retains. Simplest to build; the strong promise then belongs to the CLI alone.
+2. **Customer-hosted runner.** Scheduling, history and reporting live with us,
+   but the replay runs on infrastructure the client controls, so their traffic
+   and their call definition never reach us. Keeps the promise nearly intact and
+   is the stronger position with the regulated buyers this product targets.
+   Materially harder to build and to support.
+
+Option 2 preserves the differentiator; option 1 ships sooner. Until one is
+chosen, **no copy anywhere may repeat the unqualified "sends nothing to us" line
+without naming the tier it describes.**
+
 ---
 
 ## Licence
@@ -486,3 +524,18 @@ much higher.
 Proxying, routing, live traffic, hosting, team accounts, drift detection,
 absolute correctness grading, agent providers, the community library, and any
 chat surface beyond ingest onboarding.
+
+---
+
+### Amendment, 2026-12-11: the data promise is scoped by tier
+
+This document promised in four places that nothing is ever sent to us, twice
+saying so explicitly of the paid tier. Work on that tier (`promptcut-cloud`:
+hosted re-runs, team history, and bring-your-own-key credential storage) made
+those statements false rather than merely optimistic.
+
+Each has been narrowed to the open-source CLI, where the promise is kept
+absolutely, and *Tiers and the data promise* now states what the hosted tier
+receives. Which architecture the hosted tier takes — disclose, or run the replay
+on the client's own infrastructure — is still open and is recorded there as a
+decision, not an assumption.
